@@ -34,6 +34,7 @@ When you pass a raw KoboToolbox CSV export into `DataValidator`, the library tra
 data_validation_master/
 ├── README.md                          # This documentation
 ├── validation_schema_labels.yaml      # Master declarative schema (94 variables + conditional & cross checks)
+├── variable_translation_map.csv       # Full Spanish -> English variable & category mapping table (94 rows)
 ├── matriz_condicionalidades.xlsx      # Reference skip-logic matrix for conditional variables
 ├── report.ipynb                       # Interactive notebook to run validation and inspect cleaned outputs
 ├── STEP-T1D_Prepacion de datos.qmd    # Downstream R/Quarto preparation & consolidation workflow
@@ -382,6 +383,22 @@ The schema YAML is organized into six top-level sections validated by Pydantic m
    - `raw_format`, `output_format`, `dedup_key`, `dedup_normalize`, `invalid_action`
 5. **`conditional_imputation`** (`ConditionalImputationConfig`): cascading skip-logic configuration (Section 7).
 6. **`cross_column_checks`** (`CrossColumnChecksConfig`): read-only cross-column audit configuration (Section 8).
+
+### Spanish → English Variable & Category Translation Table
+
+For a complete, searchable reference of every variable rename and Spanish-to-English category translation defined in `validation_schema_labels.yaml`, see **[variable_translation_map.csv](variable_translation_map.csv)** (94 rows, in exact `cleaned_db.csv` column order, UTF-8 with BOM for clean accent rendering in Excel and GitHub).
+
+| Column in `variable_translation_map.csv` | Description |
+| :--- | :--- |
+| `order` | Column position (`1`–`94`) in `cleaned_db.csv`. |
+| `spanish_raw_header` | Exact raw Spanish column header from the KoboToolbox `Labels` CSV export. |
+| `english_variable_name` | Standardized English `snake_case` column name (`label`) in `cleaned_db.csv`. |
+| `dtype` | Declared schema data type (`string`, `categorical`, `int`, `date`). |
+| `capture_rule` | Required vs. conditional skip-logic rule (`Obligatoria`, `Condicionada a ...`, or `Opcional / Texto libre`). |
+| `spanish_to_english_categories` | All Spanish → English category mappings (`map_values`), e.g. `masculino -> Male \| femenino -> Female`, `si / sí -> Yes \| no -> No`, `0 / 0.0 -> No \| 1 / 1.0 -> Yes`, Spanish months → English months, `identity_document_type`, `area_residence`, `healthcare_system`, `diagnostic_confirmation`, and `autoantibodies`. |
+| `allowed_or_canonical_values` | Explicit allowed values or fuzzy-match canonical list size & threshold. |
+| `special_null_sentinels` | Unknown sentinel codes converted to `pd.NA` / `pd.NaT` (e.g., `1800`, `1800-01-01`). |
+| `description` | Human-readable variable description from the YAML `note` field. |
 
 ---
 
