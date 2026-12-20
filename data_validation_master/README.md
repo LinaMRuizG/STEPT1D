@@ -59,52 +59,108 @@ data_validation_master/
 All validation logic is **schema-driven**: `DataValidator` parses `validation_schema_labels.yaml` through Pydantic v2 (`rules.py`) before touching any data, catching structural schema mistakes immediately.
 
 ```mermaid
+%%{init: {'flowchart': {'wrappingWidth': 520, 'nodeSpacing': 30, 'rankSpacing': 32, 'padding': 16}}}%%
 flowchart TD
-    A["Raw KoboToolbox CSV<br/>(dtype=str, keep_default_na=False)"] --> B["Step 1: Global Preprocess<br/>global.null_strings → pd.NA"]
-    B --> C["Steps 2–4: Per-Column Cleaning<br/>Pre-fuzzy transforms → Fuzzy match → Post-fuzzy transforms"]
-    C --> D["Step 5: Special Null Sentinels<br/>e.g. 1800, 1800-01-01 → pd.NA / pd.NaT"]
-    D --> E["Steps 6–10: Per-Column Validation (Read-Only)<br/>Nullable · Allowed · Min/Max · Max Length · Regex Pattern"]
-    E --> F["Steps 11–12: Rename & Shadow Keys<br/>Raw header → snake_case label + &lt;label&gt;_key"]
-    F --> G["Step 13: Cascading Conditional Imputation<br/>Distinguish pd.NA (real missing) vs. 'Not Applicable' + observations → ''"]
-    G --> H["Step 14: Cross-Column Coherence Checks (Read-Only)<br/>Chronology · Skip-logic violations · Name/surname overlap"]
-    H --> I["Step 15: Quality Reports<br/>quality_report.csv (94 vars) + quality_summary.csv (20 metrics)"]
-    I --> J["save(): Filter output.keep_columns & Export 4 CSVs"]
+    A["Input: Raw KoboToolbox CSV Export\nLoaded as plain text (dtype=str, keep_default_na=False) so IDs and dates are not altered"]
+    B["Step 1: Global Null Preprocessing\nConverts placeholder phrases ('Sin Dato', 'No reportado', '') across all columns to pd.NA"]
+    C["Steps 2–4: Per-Column Cleaning, Translation & Fuzzy Matching\nTrims whitespace, translates Spanish → English, fixes spelling typos via fuzzy matching, standardizes episode dates"]
+    D["Step 5: Special Null Sentinels\nConverts agreed unknown codes (1800, 1800-01-01) into pd.NA / pd.NaT and logs them"]
+    E["Steps 6–10: Per-Column Quality Checks (Read-Only)\nFlags unexpected nulls, disallowed values, out-of-range numbers, excessive text length, and regex mismatches"]
+    F["Steps 11–12: Canonical Renaming & Deduplication Keys\nRenames long Spanish headers to 94 snake_case labels and generates accent-free shadow keys"]
+    G["Step 13: Cascading Conditional Imputation\nApplies top-down skip logic: required blanks → pd.NA, inapplicable blanks → 'Not Applicable', observations → ''"]
+    H["Step 14: Cross-Column Coherence Checks (Read-Only)\nFlags chronological errors (e.g. diagnosis before birth), skip-logic violations, and name/surname overlaps"]
+    I["Step 15: Quality & Completeness Reporting\nComputes per-variable completeness (94 variables) and 20 global structural metrics"]
+    J["Export via save()\nFilters to output.keep_columns and writes cleaned_db, audit_log, quality_report, and quality_summary CSVs"]
+
+    A --> B --> C --> D --> E --> F --> G --> H --> I --> J
 ```
 
 ### Step-by-Step Breakdown
 
-| Step | Stage | Scope | Mutates Data? | Logs to `audit_log.csv`? |
+| Step | Stage | What It Does | Mutates Data? | Logs to `audit_log.csv`? |
 | :---: | :--- | :--- | :---: | :---: |
-| **1** | Global preprocessing (`_global_preprocess`) | All string columns | Yes (`null_strings` → `pd.NA`) | No |
-| **2** | Pre-fuzzy transformations | Per column | Yes | Yes (`map_values_no_match`) |
-| **3** | Accent-insensitive fuzzy matching (`rapidfuzz.fuzz.WRatio`) | Columns with `fuzzy_match: true` | Yes (matched → canonical; unmatched → `pd.NA`) | Yes (`fuzzy_corrected`, `fuzzy_no_match`) |
-| **4** | Post-fuzzy transformations (`encode` and after) | Per column | Yes | Yes (`encode_no_match`) |
-| **5** | Special null sentinels (`special_null_values`) | Per column (supports `datetime64` & string/int) | Yes (`pd.NA` / `pd.NaT`) | Yes (`sentinel_value_set_to_null`) |
-| **6** | Nullability check (`nullable: false`) | Per column | No | Yes (`unexpected_null`) |
-| **7** | Allowed values check (`allowed`) | Per column | No | Yes (`value_not_in_allowed`) |
-| **8** | Numeric range check (`min` / `max`) | Per column | No | Yes (`below_min`, `above_max`) |
-| **9** | Max length check (`max_length`) | String columns | No | Yes (`exceeds_max_length`) |
-| **10** | Regex pattern check (`pattern`, supports `\p{L}`) | String columns | No | Yes (`pattern_mismatch`) |
-| **11** | Dedup shadow keys (`<label>_key`) | Columns with `dedup_key` & `dedup_normalize` | Adds shadow column | No |
-| **12** | Column rename (`raw header` → `rule.label`) | Per column | Renames column | No |
-| **13** | Cascading conditional imputation (`imputation.py`) | Cross-column (validated cols) | Yes (`pd.NA` vs. `"Not Applicable"`, `observations` → `""`) | No |
-| **14** | Cross-column coherence checks (`cross_checks.py`) | Cross-column | **No (read-only)** | Yes (`chronology_inconsistency`, `value_present_when_not_applicable`, `name_surname_overlap`) |
-| **15** | Quality reports (`quality.py`) | Output columns | No | Summarizes audit counts |
+| **1** | Global preprocessing (`_global_preprocess`) | Replaces global "missing" text phrases (`"Sin Dato"`, `"No reportado"`, `""`, etc.) across all text columns with native `pd.NA`. | Yes | No |
+| **2** | Pre-fuzzy transformations | Runs text cleaning, case normalization, Spanish → English `map_values` translation, numeric/date parsing, and `standardize_episode_dates` on each column. | Yes | Yes (`map_values_no_match`) |
+| **3** | Fuzzy matching (`rapidfuzz.fuzz.WRatio`) | Matches open-text categories (institutions, countries, departments, municipalities, researchers) accent-insensitively against canonical lists; unmatched values become `pd.NA`. | Yes | Yes (`fuzzy_corrected`, `fuzzy_no_match`) |
+| **4** | Post-fuzzy transformations | Runs `encode` (canonical text → integer code) and any trailing transforms declared after `encode`. | Yes | Yes (`encode_no_match`) |
+| **5** | Special null sentinels (`special_null_values`) | Converts known placeholder codes (e.g., `1800` for unknown years, `1800-01-01` for unknown death date) to `pd.NA` / `pd.NaT`. | Yes | Yes (`sentinel_value_set_to_null`) |
+| **6** | Nullability check (`nullable: false`) | Flags rows where a mandatory identifier column is unexpectedly `pd.NA`. | No | Yes (`unexpected_null`) |
+| **7** | Allowed values check (`allowed`) | Flags any non-null value outside the variable's allowed category list. | No | Yes (`value_not_in_allowed`) |
+| **8** | Numeric range check (`min` / `max`) | Flags numeric values outside declared bounds (e.g., `age > 100`). | No | Yes (`below_min`, `above_max`) |
+| **9** | Max length check (`max_length`) | Flags text entries exceeding the configured character limit. | No | Yes (`exceeds_max_length`) |
+| **10** | Regex pattern check (`pattern`) | Flags strings failing the column's Unicode regex (e.g., `^\d{4}$`, `^(\d{2}/\d{4}...)*$`, `^[\p{L}\s]+$`). | No | Yes (`pattern_mismatch`) |
+| **11** | Dedup shadow keys (`<label>_key`) | Generates lowercase, accent-stripped shadow columns (`first_name_key`, `last_name_key`) for downstream record linkage. | Adds shadow col | No |
+| **12** | Canonical column rename | Renames each raw Spanish KoboToolbox header to its short `snake_case` `label`. | Renames col | No |
+| **13** | Cascading conditional imputation (`imputation.py`) | Walks parent-to-child dependencies top-to-bottom to label skip-logic blanks `"Not Applicable"`, keep true/propagated missing values as `pd.NA`, and restore `""` in `observations`. | Yes | No |
+| **14** | Cross-column coherence checks (`cross_checks.py`) | Checks date chronology (`col >= gte`), values filled when a parent excludes them, and repeated second-name/first-surname tokens. | **No (read-only)** | Yes (`chronology_inconsistency`, `value_present_when_not_applicable`, `name_surname_overlap`) |
+| **15** | Quality & completeness reports (`quality.py`) | Builds the 94-variable `quality_report` (with auto-generated `regla_captura`) and the 20-metric `quality_summary`. | No | Summarizes audit counts |
 
 ---
 
-## 3. Quick Start & Public API
+## 3. Installation & Standard Usage
+
+> **Requirements:** Python `>= 3.10`. All required Python dependencies (`pandas`, `pydantic`, `pyyaml`, `rapidfuzz`, `regex`) are installed automatically via `pyproject.toml`.
+
+### Option A — Install Directly in Python (Terminal, VS Code, Jupyter, or Google Colab)
+
+Install the package straight from GitHub without cloning manually:
+
+```bash
+# Install the stable v0.2.0 release (recommended for reproducibility)
+pip install git+https://github.com/LinaMRuizG/STEPT1D.git@v0.2.0
+
+# Or install/upgrade to the latest version on main
+pip install --upgrade git+https://github.com/LinaMRuizG/STEPT1D.git
+```
+
+*(In Jupyter or Google Colab, prefix the command with `!`, e.g., `!pip install git+https://github.com/LinaMRuizG/STEPT1D.git@v0.2.0`.)*
+
+### Option B — Clone the Git Repository (Local Development / Full Project)
+
+Clone the repository if you also want the YAML schema, notebooks, documentation, and test suite locally:
+
+```bash
+git clone https://github.com/LinaMRuizG/STEPT1D.git
+cd STEPT1D
+
+# Create and activate a virtual environment
+python3 -m venv venv
+source venv/bin/activate          # macOS / Linux
+# venv\Scripts\activate           # Windows (PowerShell/CMD)
+
+# Install master_validator in editable mode
+pip install -e .
+```
+
+### Option C — Install & Use in R / RStudio / Quarto (`.qmd`)
+
+You can run `master_validator` directly from R using the **`reticulate`** package:
+
+```r
+# One-time setup
+install.packages("reticulate")
+library(reticulate)
+
+# Create an isolated Python environment and install master_validator from GitHub
+virtualenv_create("stept1d-validator")
+virtualenv_install(
+  "stept1d-validator",
+  "git+https://github.com/LinaMRuizG/STEPT1D.git@v0.2.0"
+)
+```
+
+*(If you already cloned the repo and created `venv/` locally, skip `virtualenv_create`/`virtualenv_install` and simply call `use_virtualenv("path/to/STEPT1D/venv", required = TRUE)`.)*
+
+---
 
 ### Standard Usage
 
+#### Python Example
+
 ```python
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path("data_validation_master").resolve()))
-
 from validator import DataValidator
 
+# 1. Initialize with your raw KoboToolbox CSV and YAML schema
 v = DataValidator(
     data_path="data_confidential/STEP-T1D_Study_..._labels_....csv",
     schema_path="data_validation_master/validation_schema_labels.yaml",
@@ -112,14 +168,46 @@ v = DataValidator(
     csv_encoding="utf-8", # default "utf-8"
 )
 
+# 2. Run the full 15-step pipeline, print summaries, and save all 4 CSV outputs
 (
     v.validate()
      .report()            # Audit summary grouped by Reason
      .report_by_column()  # Audit summary grouped by column + Reason
-     .report_imputation() # Per-column Valid / Missing / Not Applicable / Empty table
-     .report_quality()    # Global structural & completeness metrics
+     .report_imputation() # Per-column Valid / Missing / Not Applicable / Empty breakdown
+     .report_quality()    # 20 global structural & completeness metrics
      .save()              # Writes all 4 CSVs to ./outputs/
 )
+
+# 3. Optional: inspect DataFrames directly in memory
+cleaned_df = v.get_cleaned()
+quality_df = v.get_quality_report()
+audit_df   = v.get_audit()
+```
+
+#### R / Quarto Example
+
+```r
+library(reticulate)
+library(tidyverse)
+
+# Activate the Python environment where master_validator is installed
+use_virtualenv("stept1d-validator", required = TRUE)
+
+# Import the Python library and run validation
+validator_pkg <- import("validator")
+
+v <- validator_pkg$DataValidator(
+  data_path   = "../data_confidential/STEP-T1D_Study_..._labels_....csv",
+  schema_path = "validation_schema_labels.yaml"
+)
+
+v$validate()$report()$report_quality()$save()
+
+# Load the standardized CSV outputs cleanly into R tibbles
+bd              <- read_csv("outputs/cleaned_db.csv", guess_max = 5000)
+reporte_calidad <- read_csv("outputs/quality_report.csv")
+resumen_calidad <- read_csv("outputs/quality_summary.csv")
+audit_log       <- read_csv("outputs/audit_log.csv")
 ```
 
 ### `DataValidator` Methods
