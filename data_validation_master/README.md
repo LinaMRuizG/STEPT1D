@@ -30,8 +30,7 @@ data_validation_master/
 ├── tests/                             # Automated unit tests (unittest)
 │   ├── test_conditional_imputation.py # Tests for cascading conditional imputation & dtype preservation
 │   └── test_quality_and_checks.py     # Tests for episode-date standardization, cross-checks & quality reports
-├── outputs/                           # Generated outputs (cleaned_db, audit_log, quality_report, quality_summary)
-└── old_yaml_schemas/                  # Archived legacy YAML schemas
+└── outputs/                           # Generated outputs (cleaned_db, audit_log, quality_report, quality_summary)
 ```
 
 ---
