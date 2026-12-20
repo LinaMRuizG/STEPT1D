@@ -9,6 +9,25 @@ It ingests raw **KoboToolbox** CSV exports (`header format: Labels`, semicolon-d
 
 ---
 
+## Summary: What This Library Does to the Input Data
+
+When you pass a raw KoboToolbox CSV export into `DataValidator`, the library transforms messy, raw clinical survey responses into a clean, analysis-ready dataset through five plain-English stages — **without deleting or merging a single patient record**:
+
+1. **Reads the raw export safely**: Loads every column as text first so spreadsheets or pandas do not accidentally corrupt ID numbers, dates, or sentinel codes.
+2. **Cleans, translates, and standardizes every variable**:
+   - Turns free-text "missing" phrases (such as `"Sin Dato"`, `"No reportado"`, or `"No se encuentra información en la historia clínica"`) and unknown date sentinels (`1800`, `1800-01-01`) into true missing values (`pd.NA`).
+   - Normalizes whitespace, casing, accents, and formatting, and translates Spanish survey responses into standardized English categories (`"Yes"` / `"No"`, months, sex, healthcare schemes, etc.).
+   - Automatically corrects minor spelling typos in open-text fields (such as institutions, countries, Colombian departments/municipalities, and researcher names) using fuzzy matching against curated canonical lists.
+   - Repairs mechanical formatting issues in care-episode date lists (`year_episode` and `year_episode_dm`) — such as trailing commas, semicolons, text months like `ene14`, single-digit months, or glued dates like `10/202512/2025` — into uniform `MM/YYYY` lists, while leaving genuine typos visible for manual review.
+   - Renames the long Spanish KoboToolbox headers into **94 concise `snake_case` variable names** and drops extra Kobo metadata columns.
+3. **Separates true missing data from form skip logic**: Evaluates parent-to-child dependencies in a top-down cascade (identification, birthplace, residence hierarchy, insulin therapy, autoantibodies, and mortality). When a field is blank because a parent answer meant the question did not apply (for example, `death_date` when `death == "No"`, or `commune_residence` outside Medellín), it marks the cell as `"Not Applicable"`. When a required field was genuinely left unanswered — or when its parent variable is itself missing — it stays as a native missing value (`pd.NA`). Optional researcher notes (`observations`) are kept as empty strings (`""`) so they are not miscounted as missing.
+4. **Runs read-only quality and coherence audits**: Checks every column against allowed values, numeric bounds, lengths, and regex patterns, and then runs cross-column checks (such as flagging clinical events recorded before a patient's birth year, values entered when a parent excludes them, or potential name/surname overlaps). None of these audit checks silently delete data — every finding is logged with row and column context so the team can review and fix errors at the source in KoboToolbox.
+5. **Produces standardized deliverables and quality metrics**: Filters the cleaned dataset to the 94 canonical study variables and exports the cleaned table, the row-level audit log, a per-variable completeness report, and a global quality summary.
+
+👉 For the exact structure and columns of all four generated files (`cleaned_db.csv`, `audit_log.csv`, `quality_report.csv`, and `quality_summary.csv`), see the **[Output Files Reference](#4-output-files-reference)** section below.
+
+---
+
 ## 1. Directory Structure
 
 ```text
