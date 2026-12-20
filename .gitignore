@@ -1,8 +1,34 @@
 # Environment
 venv/
+.venv/
 
-# Data confidential
+# Confidential & generated patient data
 data_confidential/
+**/outputs/cleaned_db.csv
+**/outputs/audit_log.csv
+**/bd_paso13_imputada.csv
+# (Or replace the 3 lines above with `**/outputs/` to ignore all validator outputs)
 
 # Images
 Images/
+
+# Python caches & tests
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+*.egg-info/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# macOS & Office temp files
+.DS_Store
+~$*.xlsx
+~$*.xls
+
+# R / Quarto local artifacts
+.Rhistory
+.RData
+.Rproj.user/
+*_files/

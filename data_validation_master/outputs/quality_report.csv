@@ -1,0 +1,95 @@
+variable,dtype_schema,regla_captura,total_registros,validos,missing_real,not_applicable,opcional_vacio,pct_missing_real,pct_missing_aplicables,audit_events
+institution,int,Obligatoria,2223,2223,0,0,0,0.0,0.0,6
+first_name,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+last_name,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+identity_document_type,string,Obligatoria,2223,2221,2,0,0,0.09,0.09,0
+another_id,string,Condicionada a identity_document_type == 'Other ID Document',2223,63,19,2141,0,0.85,23.17,18
+id_number,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+sex,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+country_birth,categorical,Obligatoria,2223,2142,81,0,0,3.64,3.64,8
+birth_department,categorical,Condicionada a country_birth == 'Colombia',2223,1512,630,81,0,28.34,29.41,11
+municipality_birth,categorical,Condicionada a country_birth == 'Colombia',2223,1515,627,81,0,28.21,29.27,82
+birthdate_year,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+birthdate_month,string,Obligatoria,2223,2221,2,0,0,0.09,0.09,0
+age,int,Obligatoria,2223,2223,0,0,0,0.0,0.0,2
+country_residence,categorical,Obligatoria,2223,2213,10,0,0,0.45,0.45,3
+department_residence,categorical,Condicionada a country_residence == 'Colombia',2223,2194,19,10,0,0.85,0.86,6
+municipality_residence,string,Condicionada a country_residence == 'Colombia' & department_residence == 'Antioquia',2223,2110,31,82,0,1.39,1.45,0
+another_municipality_res,categorical,Condicionada a country_residence == 'Colombia' & department_residence == 'Antioquia' & municipality_residence == 'Residencia fuera del Valle de Aburrá',2223,386,31,1806,0,1.39,7.43,0
+address_res,string,Obligatoria,2223,1833,390,0,0,17.54,17.54,0
+neighborhood_residence,categorical,Condicionada a country_residence == 'Colombia' & department_residence == 'Antioquia' & municipality_residence %in% municipios_amva,2223,1587,167,469,0,7.51,9.52,0
+commune_residence,string,Condicionada a country_residence == 'Colombia' & department_residence == 'Antioquia' & municipality_residence == 'Medellín',2223,966,90,1167,0,4.05,8.52,0
+area_residence,string,Condicionada a country_residence == 'Colombia',2223,2060,153,10,0,6.88,6.91,0
+healthcare_system,string,Condicionada a country_residence == 'Colombia',2223,1947,266,10,0,11.97,12.02,0
+diagnostic_codes/0,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+diagnostic_codes/1,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+diagnostic_codes/2,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+diagnostic_codes/3,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+diagnostic_codes/4,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+diagnostic_codes/5,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+diagnostic_codes/6,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+diagnostic_codes/7,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+diagnostic_codes/8,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+diagnostic_codes/9,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+diagnostic_confirmation,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+hospital_diagnosis,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+diagnostic_residency,string,Obligatoria,2223,1005,1218,0,0,54.79,54.79,0
+diagnostic_site,categorical,"Condicionada a diagnostic_residency %in% ('Yes', 'No')",2223,1005,1218,0,0,54.79,54.79,0
+insulin_therapy,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+insulin_types/0,string,Condicionada a insulin_therapy == 'Yes',2223,2207,0,16,0,0.0,0.0,0
+insulin_types/1,string,Condicionada a insulin_therapy == 'Yes',2223,2207,0,16,0,0.0,0.0,0
+insulin_types/2,string,Condicionada a insulin_therapy == 'Yes',2223,2207,0,16,0,0.0,0.0,0
+insulin_types/3,string,Condicionada a insulin_therapy == 'Yes',2223,2207,0,16,0,0.0,0.0,0
+insulin_types/4,string,Condicionada a insulin_therapy == 'Yes',2223,2207,0,16,0,0.0,0.0,0
+insulin_types/5,string,Condicionada a insulin_therapy == 'Yes',2223,2207,0,16,0,0.0,0.0,0
+insulin_types/6,string,Condicionada a insulin_therapy == 'Yes',2223,2207,0,16,0,0.0,0.0,0
+insulin_types/7,string,Condicionada a insulin_therapy == 'Yes',2223,2207,0,16,0,0.0,0.0,0
+insulin_types/8,string,Condicionada a insulin_therapy == 'Yes',2223,2207,0,16,0,0.0,0.0,0
+insulin_types/9,string,Condicionada a insulin_therapy == 'Yes',2223,2207,0,16,0,0.0,0.0,0
+insulin_types/10,string,Condicionada a insulin_therapy == 'Yes',2223,2207,0,16,0,0.0,0.0,0
+insulin_types/11,string,Condicionada a insulin_therapy == 'Yes',2223,2207,0,16,0,0.0,0.0,0
+insulin_types/12,string,Condicionada a insulin_therapy == 'Yes',2223,2207,0,16,0,0.0,0.0,0
+another_insulin,categorical,Condicionada a insulin_therapy == 'Yes' & insulin_types/11 == 'Yes',2223,134,0,2089,0,0.0,0.0,0
+insulin_pump,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+glucose_monitoring,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+glucometria,string,Obligatoria,2223,2212,11,0,0,0.49,0.49,0
+other_hypoglycemic,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+year_diagnosis,string,Obligatoria,2223,2027,196,0,0,8.82,8.82,204
+month_diagnosis,string,Obligatoria,2223,1314,909,0,0,40.89,40.89,0
+time_diagnosis,int,Obligatoria,2223,2022,201,0,0,9.04,9.04,0
+year_symptoms,string,Obligatoria,2223,1318,905,0,0,40.71,40.71,908
+month_symptoms,string,Obligatoria,2223,889,1334,0,0,60.01,60.01,0
+time_symptoms,int,Obligatoria,2223,1315,908,0,0,40.85,40.85,0
+year_clinical_debut,string,Obligatoria,2223,1178,1045,0,0,47.01,47.01,1047
+month_clinical_debut,string,Obligatoria,2223,1019,1204,0,0,54.16,54.16,0
+time_clinical_debut,int,Obligatoria,2223,1176,1047,0,0,47.1,47.1,0
+year_insulin,string,Obligatoria,2223,1359,864,0,0,38.87,38.87,873
+month_insulin,string,Obligatoria,2223,916,1307,0,0,58.79,58.79,0
+time_insulin,int,Obligatoria,2223,1547,676,0,0,30.41,30.41,0
+year_consultation,string,Obligatoria,2223,2145,78,0,0,3.51,3.51,83
+month_consultation,string,Obligatoria,2223,1989,234,0,0,10.53,10.53,0
+autoantibodies,string,Obligatoria,2223,34,2189,0,0,98.47,98.47,0
+year_positive_ab_lab,string,Condicionada a autoantibodies == 'Positive',2223,8,2191,24,0,98.56,99.64,2
+time_positive,int,Condicionada a autoantibodies == 'Positive',2223,8,2191,24,0,98.56,99.64,0
+ant_familiary_dm1,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+ant_familiary_dm2,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+ant_familiary_dm,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+ant_mother_gestacional,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+comp_renal,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+comp_eyes,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+comp_foot,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+amputation,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+hta,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+cvd,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+obesity,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+covid_19,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+dka_history,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+hypoglycemia,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+mental_health,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+other_autoimmune,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+death,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,0
+death_date,date,Condicionada a death == 'Yes',2223,8,3,2212,0,0.13,27.27,3
+year_episode,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,31
+year_episode_dm,string,Obligatoria,2223,2223,0,0,0,0.0,0.0,33
+observations,string,Opcional / Texto libre,2223,2223,0,0,0,0.0,0.0,0
+researcher_name,categorical,Obligatoria,2223,2221,2,0,0,0.09,0.09,11

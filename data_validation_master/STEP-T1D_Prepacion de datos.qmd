@@ -1,0 +1,2288 @@
+---
+title: "STEP-T1D: algoritmo de preparación de datos"
+format: html
+editor: visual
+---
+
+#### **Proyecto STEP-T1D**
+
+En este script se incluyen los pasos de **preparación de datos** para el análisis del proyecto STEP-T1D. En esta versión se utiliza la base de datos del proyecto STEP-T1D a fecha de corte del 24 de octubre de 2026 con un total de 4743 pacientes registrados (incluye unicos y duplicados). Los pasos previos de descarga y limpieza de datos fueron los siguientes:
+
+1.  Se descarga la base de datos de KoboToolbox con fecha del 24 de octubre de 2026 la cual contiene 4743 pacientes registrados. Se descarga en el siguiente formato: CSV Value and "header format" : Labels. Se almacena en la carpeta de drive con el nombre de STEP-T1D_Study\_-*Spatiotemporal_Trends_in_the_Epidemiological_Profile_of_Type_1_Diabetes*-*all_versions*-*labels*-\_2026-10-24.csv
+2.  Se actualiza el código del "Data Master Validator" incluyendo el nombre de la nueva base de datos anteriormente descrita y se ejecuta el código del maestro de validaciones.
+3.  Se descarga la base de datos generada del maestro de validaciones y se guarda como **cleaned_db** en la carpeta donde se encuentra el documento de Quarto de R.
+4.  A partir de esta base de datos se empieza a realizar la **preparación de datos para realizar posteriormente los análisis del proyecto STEP-T1D**.
+
+#### Salidas esperadas del código de preparación de datos:
+
+#### Paso 0: Cargar paquetes y librerias
+
+```{r, message=FALSE, warning=FALSE}
+#Cargar paquetes necesarios
+#install.packages("readxl")
+#install.packages("DataExplorer")
+#install.packages("gtsummary")
+#install.packages("visdat")
+
+# Cargar librerías necesarias
+library(readxl)     # Carga de archivos Excel
+library(tidyverse)  # Manipulación de datos (dplyr, tidyr, ggplot2, forcats)
+library(janitor)    # Limpieza de nombres de variables
+library(gtsummary)  # Tablas descriptivas de nivel publicación
+library(skimr)      # Análisis exploratorio estructurado
+library(DataExplorer) #Análisis exploratorio de datos
+library(visdat)
+library(skimr)
+```
+
+#### Paso 1: Cargar base de datos
+
+**Base de datos en formato CSV:** La base de datos original del maestro de validaciones se almacena como **"cleaned_db"** Y se guarda como **bd**, la cual contine 4743 pacientes registrados y 94 variables.
+
+**Nota:** Los NA (valores ausentes) que el maestro de validaciones del código de limpieza de datos asigna en fecha de fallecimiento corresponde a las fechas que tienen como respuesta 1800. Esto es correcto dado que 1800 es un valor ausente en fechas.
+
+La mayoría de las variables están almacenadas como character o numeric. Se debe de realizar un ajuste para la naruraleza real de cada variable. Los principales tipos de variable que maneja R son: numeric (números reales con decimales), integer (números enteros sin decimales), character (cadena de texto), factor (categorico nominal/ordinal) y Data / POSIXct para fechas y tiempo.
+
+```{r}
+library(tidyverse)
+library(DataExplorer)
+
+# 1. Cargar la base de datos ajustando 'guess_max' a la totalidad de las filas
+bd <- read_csv("cleaned_db.csv", guess_max = 5000)
+
+# 2. Verificar dimensiones exactas
+dim(bd)
+```
+
+```{r}
+# 1. Visulizar base de datos cargada
+head(bd)
+```
+
+```{r}
+# 1. Visualizar estructura de base de datos
+str(bd)
+```
+
+#### **Paso 2: Visualización general de la base de datos**
+
+-   **Discrete Columns (86.2%):** Corresponde a 82 de las 94 variables. R interpretó la mayoría como texto o variables categóricas.
+
+-   **Continuous Columns (13.8%):** Corresponde a 11 variables reconocidas automáticamente como numéricas por `readxl`.
+
+-   **All Missing Columns (0.0%):** No existen columnas completamente vacías en la base de datos; todas tienen al menos un dato registrado.
+
+-   **Complete Rows (0.0%):** Ningún participante (fila) tiene información completa en las 94 variables. Esto es debido al uso del formulario condicional (saltos por "Not Applicable").
+
+-   **Missing Observations (19.2%):** El 19.2% de la matriz de datos general (celdas totales) está compuesta por datos faltantes o celdas vacías (`NA`).
+
+Adicionalmente se genera un ***resumen estructural*** de la base de datos en donde se puede evidenciar el número de celdas vacías y el porcentaje de completitud para la base de datos sin procesar.
+
+```{r}
+# 1. Gráfico análisis exploratorio de datos
+plot_intro(bd)
+```
+
+```{r}
+# 1. Gráfico análisis exploratorio de datos
+
+# Mapa de calor de la estructura completa de la matriz
+vis_dat(bd) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1, size = 6),
+    legend.position = "bottom"
+  ) +
+  labs(
+    title = "Mapa de Calor estructura y valores ausentes (STEP-T1D)",
+    x = "Variables (94 en total)",
+    y = "Observaciones (4,743 filas)"
+  )
+```
+
+```{r}
+# 1. Gráfico análisis exploratorio de datos
+
+# --- Bloque 1: Variables 1 a 31 ---
+bd %>%
+  select(1:31) %>%
+  plot_missing(
+    title = "Porcentaje de Datos Faltantes - Bloque 1 (Var 1 a 31)",
+    ggtheme = theme_minimal()
+  )
+
+# --- Bloque 2: Variables 32 a 62 ---
+bd %>%
+  select(32:62) %>%
+  plot_missing(
+    title = "Porcentaje de Datos Faltantes - Bloque 2 (Var 32 a 62)",
+    ggtheme = theme_minimal()
+  )
+
+# --- Bloque 3: Variables 63 a 94 ---
+bd %>%
+  select(63:ncol(bd)) %>%
+  plot_missing(
+    title = "Porcentaje de Datos Faltantes - Bloque 3 (Var 63 a 94)",
+    ggtheme = theme_minimal()
+  )
+```
+
+```{r}
+# Generar y mostrar el resumen tabular
+resumen_estructural <- skim(bd)
+print(resumen_estructural)
+```
+
+-   **Nota importante:** Como se evidencia en los resultados anteriores, los valores ausentes (NA) que aparecen en la base de datos corresponden a dos escenarios: **Missing verdaderos** y **valores faltantes por condicionamiento lógico** en variables antecesoras. Tanto en KoboToolbox como en el maestro de validaciones, para la limpieza de datos, estos dos escenarios no son identificables (es decir, no se sabe si un NA es verdadero o es por condicionamiento). Por tal motivo, acontinuación se estandariza y valida la consistencia lógica de la base de datos mediante la **imputación en cascada de reglas de condicionalidad**, es decir, a las celdas de verdaderos NA se le asigna Missing y a las celdas ausentes por condicionamiento se les asigna Not Applicable. Esto es importante para los análisis descriptivos y para la trazabilidad de la información (conteo de casos).
+-   **Nota importante:** Revisar el archivo llamado "matriz_condicionalidades".
+
+#### **Paso 3: Evaluación y sustitución de celdas vacías (aplicar reglas de condicionalidad)**
+
+Este código estandariza y valida la consistencia lógica de la base de datos mediante la imputación en cascada de reglas de condicionalidad. Inicialmente, convierte todas las variables a texto y homologa las celdas vacías o con valores ausentes (`NA`) bajo la etiqueta `"Missing"`. A continuación, evalúa jerárquicamente las relaciones de dependencia entre variables para distinguir formalmente entre un dato faltante real (`"Missing"`) y un valor inaplicable (`"Not Applicable"`), asegurando así la integridad de los saltos lógicos en la recolección de datos antes del análisis.
+
+**Nota:** Este código genera una nueva base de datos que contiene la sustitución adecuada de celdas vacias, la cual se llama ***bd_clasificada.*** Contiene 4743 registros y 94 variables.
+
+```{r}
+library(tidyverse)
+
+# Vector de municipios y corregimientos del Valle de Aburrá
+municipios_amva <- c(
+  "Medellín", "Itagüí", "Envigado", "Sabaneta", "Caldas", "La estrella", 
+  "Bello", "Barbosa", "Copacabana", "Girardota", "Corregimiento de Altavista", 
+  "Corregimiento de Palmitas", "Corregimiento de San Antonio de Prado", 
+  "Corregimiento de San Cristobal", "Corregimiento de Santa Elena"
+)
+
+bd_clasificada <- bd %>%
+  # 1. Convertir todo a carácter para trabajar cadenas de texto unificadas
+  mutate(across(everything(), as.character)) %>%
+  
+  # 2. Reemplazar NA o espacios en blanco iniciales por "Missing"
+  mutate(across(everything(), ~ ifelse(is.na(.x) | trimws(.x) == "", "Missing", .x))) %>%
+  
+  # 3. Aplicar reglas de condicionalidad e incertidumbre en cascada
+  mutate(
+    
+    # --- IDENTIFICACIÓN ---
+    another_id = case_when(
+      !another_id %in% c("Missing", "Not Applicable") ~ another_id,
+      identity_document_type == "Missing" ~ "Missing",
+      identity_document_type == "Other ID Document" ~ "Missing",
+      TRUE ~ "Not Applicable"
+    ),
+
+    # --- NACIMIENTO ---
+    birth_department = case_when(
+      !birth_department %in% c("Missing", "Not Applicable") ~ birth_department,
+      country_birth == "Missing" ~ "Missing",
+      country_birth == "Colombia" ~ "Missing",
+      TRUE ~ "Not Applicable"
+    ),
+
+    municipality_birth = case_when(
+      !municipality_birth %in% c("Missing", "Not Applicable") ~ municipality_birth,
+      country_birth == "Missing" ~ "Missing",
+      country_birth == "Colombia" ~ "Missing",
+      TRUE ~ "Not Applicable"
+    ),
+
+    # --- RESIDENCIA ---
+    department_residence = case_when(
+      !department_residence %in% c("Missing", "Not Applicable") ~ department_residence,
+      country_residence == "Missing" ~ "Missing",
+      country_residence == "Colombia" ~ "Missing",
+      TRUE ~ "Not Applicable"
+    ),
+
+    municipality_residence = case_when(
+      !municipality_residence %in% c("Missing", "Not Applicable") ~ municipality_residence,
+      country_residence == "Missing" | department_residence == "Missing" ~ "Missing",
+      country_residence == "Colombia" & department_residence == "Antioquia" ~ "Missing",
+      TRUE ~ "Not Applicable"
+    ),
+
+    another_municipality_res = case_when(
+      !another_municipality_res %in% c("Missing", "Not Applicable") ~ another_municipality_res,
+      country_residence == "Missing" | department_residence == "Missing" | municipality_residence == "Missing" ~ "Missing",
+      country_residence == "Colombia" & department_residence == "Antioquia" & 
+        municipality_residence == "Residencia fuera del Valle de Aburrá" ~ "Missing",
+      TRUE ~ "Not Applicable"
+    ),
+
+    neighborhood_residence = case_when(
+      !neighborhood_residence %in% c("Missing", "Not Applicable") ~ neighborhood_residence,
+      country_residence == "Missing" | department_residence == "Missing" | municipality_residence == "Missing" ~ "Missing",
+      country_residence == "Colombia" & department_residence == "Antioquia" & 
+        municipality_residence %in% municipios_amva ~ "Missing",
+      TRUE ~ "Not Applicable"
+    ),
+
+    commune_residence = case_when(
+      !commune_residence %in% c("Missing", "Not Applicable") ~ commune_residence,
+      country_residence == "Missing" | department_residence == "Missing" | municipality_residence == "Missing" ~ "Missing",
+      country_residence == "Colombia" & department_residence == "Antioquia" & 
+        municipality_residence == "Medellín" ~ "Missing",
+      TRUE ~ "Not Applicable"
+    ),
+
+    area_residence = case_when(
+      !area_residence %in% c("Missing", "Not Applicable") ~ area_residence,
+      country_residence == "Missing" ~ "Missing",
+      country_residence == "Colombia" ~ "Missing",
+      TRUE ~ "Not Applicable"
+    ),
+
+    healthcare_system = case_when(
+      !healthcare_system %in% c("Missing", "Not Applicable") ~ healthcare_system,
+      country_residence == "Missing" ~ "Missing",
+      country_residence == "Colombia" ~ "Missing",
+      TRUE ~ "Not Applicable"
+    ),
+
+    # --- LUGAR DE DIAGNÓSTICO ---
+    diagnostic_site = case_when(
+      !diagnostic_site %in% c("Missing", "Not Applicable") ~ diagnostic_site,
+      diagnostic_residency == "Missing" ~ "Missing",
+      diagnostic_residency %in% c("Yes", "No") ~ "Missing",
+      TRUE ~ "Not Applicable"
+    ),
+
+    # --- INSULINOTERAPIA ---
+    across(
+      starts_with("insulin_types/"),
+      ~ case_when(
+        !.x %in% c("Missing", "Not Applicable") ~ .x,
+        insulin_therapy == "Missing" ~ "Missing",
+        insulin_therapy == "Yes" ~ "Missing",
+        TRUE ~ "Not Applicable"
+      )
+    ),
+
+    another_insulin = case_when(
+      !another_insulin %in% c("Missing", "Not Applicable") ~ another_insulin,
+      insulin_therapy == "Missing" | `insulin_types/11` == "Missing" ~ "Missing",
+      insulin_therapy == "Yes" & `insulin_types/11` == "Yes" ~ "Missing",
+      TRUE ~ "Not Applicable"
+    ),
+
+    # --- AUTOANTICUERPOS ---
+    year_positive_ab_lab = case_when(
+      !year_positive_ab_lab %in% c("Missing", "Not Applicable") ~ year_positive_ab_lab,
+      autoantibodies == "Missing" ~ "Missing",
+      autoantibodies == "Positive" ~ "Missing",
+      TRUE ~ "Not Applicable"
+    ),
+
+    time_positive = case_when(
+      !time_positive %in% c("Missing", "Not Applicable") ~ time_positive,
+      autoantibodies == "Missing" ~ "Missing",
+      autoantibodies == "Positive" ~ "Missing",
+      TRUE ~ "Not Applicable"
+    ),
+
+    # --- MORTALIDAD ---
+    death_date = case_when(
+      !death_date %in% c("Missing", "Not Applicable") ~ death_date,
+      death == "Missing" ~ "Missing",
+      death == "Yes" ~ "Missing",
+      TRUE ~ "Not Applicable"
+    ),
+
+    # --- OBSERVACIONES ---
+    observations = ifelse(observations == "Missing", "", observations)
+  )
+```
+
+#### **Paso 4: Reporte de calidad de datos**
+
+Este código ejecuta una auditoría de la calidad de los datos, evaluando el grado de completitud de cada variable según sus reglas de condicionalidad. Define un diccionario con la lógica de diligenciamiento esperada (si una variable es obligatoria o condicional) y luego transforma la base a un formato largo para calcular la cantidad y porcentaje de registros válidos, ausentes reales (`"Missing"`) e inaplicables (`"Not Applicable"`). Finalmente, reordena y exporta el reporte tabulado garantizando que las variables conserven exactamente la misma secuencia estructural que tienen en la base de datos original.
+
+**Nota:** Este código genera un ***reporte de calidad*** que contiene: la variable, la regla de captura (condicionalidad), el total de registros, registros válidos, missing real, no aplicable y porcentaje de missing real. De igual forma se genera un ***diccionario de reglas***.
+
+```{r}
+library(tidyverse)
+
+# 1. Diccionario de reglas (Matriz de condicionalidad)
+diccionario_reglas <- tribble(
+  ~variable,                  ~regla_captura,
+  "institution",              "Obligatoria",
+  "first_name",               "Obligatoria",
+  "last_name",                "Obligatoria",
+  "identity_document_type",   "Obligatoria",
+  "another_id",               "Condicionada a identity_document_type == 'Other ID Document'",
+  "id_number",                "Obligatoria",
+  "sex",                      "Obligatoria",
+  "country_birth",            "Obligatoria",
+  "birth_department",         "Condicionada a country_birth == 'Colombia'",
+  "municipality_birth",       "Condicionada a country_birth == 'Colombia'",
+  "birthdate_year",           "Obligatoria",
+  "birthdate_month",          "Obligatoria",
+  "age",                      "Obligatoria",
+  "country_residence",        "Obligatoria",
+  "department_residence",     "Condicionada a country_residence == 'Colombia'",
+  "municipality_residence",   "Condicionada a country_residence == 'Colombia' & department_residence == 'Antioquia'",
+  "another_municipality_res", "Condicionada a country_residence == 'Colombia' & department_residence == 'Antioquia' & municipality_residence == 'Residencia fuera del Valle de Aburrá'",
+  "address_res",              "Obligatoria",
+  "neighborhood_residence",   "Condicionada a country_residence == 'Colombia' & department_residence == 'Antioquia' & municipality_residence %in% AMVA",
+  "commune_residence",        "Condicionada a country_residence == 'Colombia' & department_residence == 'Antioquia' & municipality_residence == 'Medellín'",
+  "area_residence",           "Condicionada a country_residence == 'Colombia'",
+  "healthcare_system",        "Condicionada a country_residence == 'Colombia'",
+  "diagnostic_codes/0",       "Obligatoria",
+  "diagnostic_codes/1",       "Obligatoria",
+  "diagnostic_codes/2",       "Obligatoria",
+  "diagnostic_codes/3",       "Obligatoria",
+  "diagnostic_codes/4",       "Obligatoria",
+  "diagnostic_codes/5",       "Obligatoria",
+  "diagnostic_codes/6",       "Obligatoria",
+  "diagnostic_codes/7",       "Obligatoria",
+  "diagnostic_codes/8",       "Obligatoria",
+  "diagnostic_codes/9",       "Obligatoria",
+  "diagnostic_confirmation",  "Obligatoria",
+  "hospital_diagnosis",       "Obligatoria",
+  "diagnostic_residency",     "Obligatoria",
+  "diagnostic_site",          "Condicionada a diagnostic_residency %in% c('Yes', 'No')",
+  "insulin_therapy",          "Obligatoria",
+  "insulin_types/0",          "Condicionada a insulin_therapy == 'Yes'",
+  "insulin_types/1",          "Condicionada a insulin_therapy == 'Yes'",
+  "insulin_types/2",          "Condicionada a insulin_therapy == 'Yes'",
+  "insulin_types/3",          "Condicionada a insulin_therapy == 'Yes'",
+  "insulin_types/4",          "Condicionada a insulin_therapy == 'Yes'",
+  "insulin_types/5",          "Condicionada a insulin_therapy == 'Yes'",
+  "insulin_types/6",          "Condicionada a insulin_therapy == 'Yes'",
+  "insulin_types/7",          "Condicionada a insulin_therapy == 'Yes'",
+  "insulin_types/8",          "Condicionada a insulin_therapy == 'Yes'",
+  "insulin_types/9",          "Condicionada a insulin_therapy == 'Yes'",
+  "insulin_types/10",         "Condicionada a insulin_therapy == 'Yes'",
+  "insulin_types/11",         "Condicionada a insulin_therapy == 'Yes'",
+  "insulin_types/12",         "Condicionada a insulin_therapy == 'Yes'",
+  "another_insulin",          "Condicionada a insulin_therapy == 'Yes' & insulin_types/11 == 'Yes'",
+  "insulin_pump",             "Obligatoria",
+  "glucose_monitoring",       "Obligatoria",
+  "glucometria",              "Obligatoria",
+  "other_hypoglycemic",       "Obligatoria",
+  "year_diagnosis",           "Obligatoria",
+  "month_diagnosis",          "Obligatoria",
+  "time_diagnosis",           "Obligatoria",
+  "year_symptoms",            "Obligatoria",
+  "month_symptoms",           "Obligatoria",
+  "time_symptoms",            "Obligatoria",
+  "year_clinical_debut",      "Obligatoria",
+  "month_clinical_debut",     "Obligatoria",
+  "time_clinical_debut",      "Obligatoria",
+  "year_insulin",             "Obligatoria",
+  "month_insulin",            "Obligatoria",
+  "time_insulin",             "Obligatoria",
+  "year_consultation",        "Obligatoria",
+  "month_consultation",       "Obligatoria",
+  "autoantibodies",           "Obligatoria",
+  "year_positive_ab_lab",     "Condicionada a autoantibodies == 'Positive'",
+  "time_positive",            "Condicionada a autoantibodies == 'Positive'",
+  "ant_familiary_dm1",        "Obligatoria",
+  "ant_familiary_dm2",        "Obligatoria",
+  "ant_familiary_dm",         "Obligatoria",
+  "ant_mother_gestacional",   "Obligatoria",
+  "comp_renal",               "Obligatoria",
+  "comp_eyes",                "Obligatoria",
+  "comp_foot",                "Obligatoria",
+  "amputation",               "Obligatoria",
+  "hta",                      "Obligatoria",
+  "cvd",                      "Obligatoria",
+  "obesity",                  "Obligatoria",
+  "covid_19",                 "Obligatoria",
+  "dka_history",              "Obligatoria",
+  "hypoglycemia",             "Obligatoria",
+  "mental_health",            "Obligatoria",
+  "other_autoimmune",         "Obligatoria",
+  "death",                    "Obligatoria",
+  "death_date",               "Condicionada a death == 'Yes'",
+  "year_episode",             "Obligatoria",
+  "year_episode_dm",          "Obligatoria",
+  "observations",             "Opcional / Texto libre",
+  "researcher_name",          "Obligatoria"
+)
+
+# 2. Extraer el vector del orden original de las variables de la base
+orden_original <- names(bd_clasificada)
+
+# 3. Generación del reporte forzando el orden final
+reporte_calidad <- bd_clasificada %>%
+  pivot_longer(cols = everything(), names_to = "variable", values_to = "valor") %>%
+  group_by(variable) %>%
+  summarise(
+    total_registros  = n(),
+    validos          = sum(!valor %in% c("Missing", "Not Applicable")),
+    missing_real     = sum(valor == "Missing"),
+    not_applicable   = sum(valor == "Not Applicable"),
+    pct_missing_real = round((missing_real / total_registros) * 100, 2),
+    .groups          = "drop"
+  ) %>%
+  left_join(diccionario_reglas, by = "variable") %>%
+  relocate(regla_captura, .after = variable) %>%
+  # --- CLAVE DEL ÉXITO: Convertir a factor con los niveles exactos Y ORDENAR AL FINAL ---
+  mutate(variable = factor(variable, levels = orden_original)) %>%
+  arrange(variable)
+
+# Mostrar el resultado final respetando el orden de entrada
+print(reporte_calidad, n = Inf)
+```
+
+#### **Paso 5: Conversión de tipos de datos y variables de auditoria**
+
+**Nota importante:** Se crea la variable death_date_status como control de calidad relacionado con la completitud de la variable death_date dado que al convertirla en fecha los not applicable pasan a NA y no sería posible en un análisis exploratorio de datos identificar verdaderos NA de not applicable.
+
+Este código ejecuta la transformación tipológica de la base de datos y prepara el entorno para el diagnóstico de datos faltantes en R. En primer lugar, reemplaza la etiqueta textual `"Missing"` por valores ausentes nativos (`NA`), lo que habilita la compatibilidad con herramientas de inspección visual como `DataExplorer::plot_intro()` y `naniar::vis_miss()`. Adicionalmente, para las variables numéricas se crea columnas de estado (`_status`) que clasifican cada registro como "Valid", "Missing" o "Not Applicable" antes de la coerción, convierte las variables temporales en factores ordenados conservando la categoría inaplicable como nivel válido, y asigna las tipologías definitivas (factores para variables categóricas y texto para campos libres) según la naturaleza de cada atributo.
+
+**Nota:** Este código genera la base de datos llamada ***df_clean***. Ella contiene 4743 registros y 108 variables (94 originales + variables de auditoria de las variables númericas llamadas \_status). Las variables de auditoria \_status se crean dado que al cambiar la naturaleza de la variable a numeric está ya no puede conservar categorías como "Missing" o "Not Applicable".
+
+```{r}
+library(tidyverse)
+
+# 1. Definición de listas de variables por tipo funcional
+vars_numericas <- c(
+  "birthdate_year", "age", "year_diagnosis", "time_diagnosis", 
+  "year_symptoms", "time_symptoms", "year_clinical_debut", "time_clinical_debut", 
+  "year_insulin", "time_insulin", "year_consultation", "year_positive_ab_lab", 
+  "time_positive"
+)
+
+vars_meses <- c(
+  "birthdate_month", "month_diagnosis", "month_symptoms", 
+  "month_clinical_debut", "month_insulin", "month_consultation"
+)
+
+vars_factor <- c(
+  "institution", "identity_document_type", "another_id", "sex", "country_birth", 
+  "birth_department", "municipality_birth", "country_residence", "department_residence", 
+  "municipality_residence", "another_municipality_res", "commune_residence", 
+  "area_residence", "healthcare_system", "diagnostic_confirmation", 
+  "hospital_diagnosis", "diagnostic_residency", "insulin_therapy", "insulin_pump", 
+  "glucose_monitoring", "glucometria", "other_hypoglycemic", "autoantibodies", 
+  "ant_familiary_dm1", "ant_familiary_dm2", "ant_familiary_dm", "ant_mother_gestacional", 
+  "comp_renal", "comp_eyes", "comp_foot", "amputation", "hta", "cvd", "obesity", 
+  "covid_19", "dka_history", "hypoglycemia", "mental_health", "other_autoimmune", 
+  "death", "researcher_name"
+)
+
+# 2. Ejecución de transformaciones y estructuración de df_clean
+df_clean <- bd_clasificada %>%
+  
+  # A. Convertir la etiqueta "Missing" y cadenas vacías a NA nativo de R
+  mutate(
+    across(
+      everything(), 
+      ~ if_else(.x == "Missing" | .x == "", NA_character_, as.character(.x))
+    )
+  ) %>%
+
+  # B. AUDITORÍA NUMÉRICA Y DE FECHA: Generar columnas de estado (_status)
+  mutate(
+    across(
+      all_of(vars_numericas),
+      ~ factor(
+        case_when(
+          is.na(.x) ~ "Missing",
+          .x == "Not Applicable" ~ "Not Applicable",
+          TRUE ~ "Valid"
+        ),
+        levels = c("Valid", "Missing", "Not Applicable")
+      ),
+      .names = "{.col}_status"
+    ),
+    
+    # AUDITORÍA ESPECÍFICA PARA FECHA DE FALLECIMIENTO (Con NA nativo en lugar de "Missing")
+    death_date_status = factor(
+      case_when(
+        death_date == "Not Applicable" ~ "Not Applicable",
+        is.na(death_date) ~ NA_character_,
+        TRUE ~ "Valid"
+      ),
+      levels = c("Valid", "Not Applicable")
+    )
+  ) %>%
+
+  # C. COERCIÓN NUMÉRICA: Convertir a numérico reemplazando 'Not Applicable' por NA
+  mutate(
+    across(
+      all_of(vars_numericas),
+      ~ suppressWarnings(as.numeric(if_else(.x == "Not Applicable", NA_character_, .x)))
+    )
+  ) %>%
+
+  # C2. TRATAMIENTO DE FECHA DE FALLECIMIENTO: Convertir a Date nativo
+  mutate(
+    death_date = suppressWarnings(
+      as.Date(
+        if_else(death_date %in% c("Not Applicable", "Missing"), NA_character_, death_date),
+        format = "%Y-%m-%d"
+      )
+    )
+  ) %>%
+
+  # D. MESES: Factores ordenados strictly de 12 niveles (cronología enero-diciembre)
+  mutate(
+    across(
+      all_of(vars_meses),
+      ~ factor(
+        .x, 
+        levels = c("January", "February", "March", "April", "May", "June", 
+                   "July", "August", "September", "October", "November", "December"),
+        ordered = TRUE
+      )
+    )
+  ) %>%
+
+  # E1. CATEGÓRICAS SIN CONDICIONAMIENTO (Incluye diagnostic_codes)
+  mutate(
+    across(
+      c(all_of(vars_factor), starts_with("diagnostic_codes/")),
+      ~ factor(.x)
+    )
+  ) %>%
+
+  # E2. CATEGÓRICAS CONDICIONALES (Mantiene "Not Applicable" como nivel explícito)
+  mutate(
+    across(
+      starts_with("insulin_types/"),
+      ~ factor(.x)
+    )
+  ) %>%
+
+  # F. TEXTO LIBRE / CARACTERES: Campos de auditoría, nombres e identificadores
+  mutate(
+    across(
+      c(first_name, last_name, id_number, address_res, neighborhood_residence, 
+        diagnostic_site, another_insulin, year_episode, year_episode_dm, 
+        observations),
+      as.character
+    )
+  ) %>%
+  
+  # G. REORDENAMIENTO ESTRATÉGICO DE LA VARIABLE STATUS CREADA
+  relocate(death_date_status, .after = death_date)
+```
+
+#### Paso 6: Visión general de la estructura real de la base de datos
+
+Este comando remueve temporalmente las columnas auxiliares de control (`_status`) para no distorsionar el diagnóstico de la estructura de la base de datos (Sin embargo, si se conserva la variable death_date_status) y luego ejecuta `plot_intro()`, una función que genera un gráfico de barras mostrando el panorama de la base de datos: el porcentaje de variables cuantitativas vs. cualitativas, el total de celdas con datos faltantes reales (`NA`) y la proporción de filas o pacientes con información $100\%$ completa.
+
+-   **Discrete Columns (88.29%):** La gran mayoría de las variables son categóricas.
+
+-   **Continuous Columns (11.70%):** Corresponde a las variables numéricas reales de la base de datos.
+
+-   **All Missing Columns (0.00%):** Ninguna columna de la base de datos está 100% vacía.
+
+-   **Complete Rows (0.02%):** Ningún paciente/registro en la base de datos tiene el 100% de las variables respondidas.
+
+-   **Missing Observations (12.18%):** Del total general de celdas en la matriz de datos, el **12.18% son valores ausentes (`NA`)**.
+
+**Nota:** Se excluyen tres variables de tipo fecha/numérica condicional y se incluye sus variables homologas status. Esto dado que si se hace el gráfico con las originales al haber cambiado su naturaleza a numeric o date la categoría Not Applicable pasó a ser NA e inflaría los NA de la base de datos. Sin embargo, hay una desventaja de realizar así, estas tres variables de \_status (death_date_status, year_positive_ab_lab_status, time_positive_status) que en realidad son date o numeric se identifica como discreta en el gráfico.
+
+```{r}
+library(tidyverse)
+library(DataExplorer)
+
+# ==============================================================================
+# DIAGNÓSTICO DE COMPLETITUD CON MANTENIMIENTO DE STATUS CONDICIONALES
+# ==============================================================================
+
+df_clean %>%
+  # 1. Excluir las variables originales de tipo fecha/numérica condicional
+  select(-c(death_date, year_positive_ab_lab, time_positive)) %>%
+  
+  # 2. Eliminar todas las columnas _status EXCEPTO las 3 de salto condicional
+  select(
+    -ends_with("_status"),
+    death_date_status,
+    year_positive_ab_lab_status,
+    time_positive_status
+  ) %>%
+  
+  # 3. Generar el gráfico de introducción y completitud global
+  plot_intro(
+    ggtheme = theme_minimal(),
+    title   = "Estructura Global y Completitud (STEP-T1D)"
+  )
+```
+
+#### Paso 7: Identificación de duplicados y formato ancho de base de datos
+
+**Nota importante:** Paso 7 tuvo un cambio (No eliminar year_consultation y month_consultation).
+
+Transforma la base de datos a nivel de registro clínico individual asignando cada institución de salud como una variable individual (Yes/No), creación de tres metafuentes de información como variables individuales (Yes/No), clasificar la concordancia de duplicados mediante un sistema de tres niveles (Id, name y fecha de nacimiento) y pivotar los años de episodio por cada institución.
+
+**Importante:** Este código conserva todos los pacientes, es decir, todas las filas originales con sus opciones de respuesta. No se realiza en este comando solución de discrepancias en variables ni eliminación de duplicados intra institucionales.
+
+-   Se eliminan las siguientes variables: another_id, age, time_diagnosis, time_symptoms, time_clinical_debut, time_insulin, time_positive, researcher_name y observations. Adicionalmente, se eliminan las variables creadas anteriormente como validación de calidad: "age_status", "time_diagnosis_status","time_symptoms_status", "time_clinical_debut_status", "time_insulin_status", "time_positive_status".
+
+**Nota para los desarrolladores:** Identificación Jerárquica de Duplicados y Clasificación de Coincidencias
+
+En este paso es crucial complementar y adaptar la estrategia de identificación de duplicados integrando la variable de fecha/año de nacimiento (`birthdate_year`) como criterio de desempate y confirmación. En términos generales, este algoritmo de detección jerárquica realiza lo siguiente:
+
+-   **Evaluación Multicriterio Integrada**:
+
+    -   **Nivel 1 (Documento)**: Evaluación de coincidencias por número de documento de identidad (`id_number`).
+
+    -   **Nivel 2 (Nombre)**: Evaluación de coincidencias por nombre completo estandarizado (`full_name_clean = first_name + last_name`).
+
+    -   **Nivel 3 (Año de Nacimiento)**: Verificación del año de nacimiento (`birthdate_year`) para confirmar identidad o detectar sesgos.
+
+-   **Generación de la variable `duplicate_match_type`**: Clasifica exhaustivamente cada registro en una de **7 categorías** mutuamente excluyentes según la fuerza y consistencia del enlace:
+
+    1.  **`Exact Match (ID + Name + Birth Year)`**: Coincidencia tridimensional exacta. Confirma con la máxima solidez que se trata del mismo paciente.
+
+    2.  **`ID + Name Match with Different Birth Year (Typo in Birth Year)`**: Mismo documento de identidad y nombre completo, pero con discrepancia únicamente en el año de nacimiento. Confirma que se trata de un duplicado real con error de digitación en la fecha (ej. 2001 vs. 2021).
+
+    3.  **`ID + Birth Year Match Only (Possible Typo in Name)`**: Mismo documento y año de nacimiento, pero con ligeras variaciones en el nombre (ej. omisión de segundo nombre o error ortográfico).
+
+    4.  **`Name + Birth Year Match Only (Possible Typo in ID)`**: Mismo nombre completo y año de nacimiento, pero con un ID diferente. Identifica de forma precisa errores de digitación en la cédula.
+
+    5.  **`ID Match with Different Name and Birth Year (Possible ID Typo)`**: Mismo documento pero con discrepancia tanto en el nombre como en el año de nacimiento. Alerta sobre un número de cédula asignado por equivocación a otra persona al ingresar al sistema hospitalario.
+
+    6.  **`Name Match with Different Birth Year and ID (Homonym)`**: Nombres idénticos pero con distinto ID y año de nacimiento. Identifica y aísla exitosamente a **homónimos verdaderos** (personas distintas de diferentes edades).
+
+    7.  **`Unique Record`**: Registros aislados sin ninguna coincidencia en la base de datos.
+
+Esta categorización refinada sirve como la **regla de oro de calidad** para definir cuáles registros deben trazar aristas (*edges*) de forma automática dentro del posterior algoritmo de enlazamiento por teoría de grafos.
+
+**Nota:** Este código genera la base de datos ***df_instituciones***. Esta base de datos contiene 4743 registros y 143 variables.
+
+```{r}
+library(tidyverse)
+
+# ==============================================================================
+# PASO 7: IDENTIFICACIÓN DE DUPLICADOS Y FORMATO ANCHO DE BASE DE DATOS
+# ==============================================================================
+
+# 1. Mapeo abreviado para sufijos limpios en el pivot
+nombres_inst_clean <- c(
+  "Clinica Noel"                                 = "noel",
+  "Hospital Manuel Uribe Angel"                  = "mua",
+  "Hospital Alma Mater de Antioquia"               = "alma_mater",
+  "Hospital General de Medellin"                  = "hgm",
+  "Neurum"                                       = "neurum",
+  "Hospital Universitario San Vicente Fundacion" = "san_vicente",
+  "Hospital Marco Fidel Suarez"                  = "marco_fidel",
+  "Metrosalud"                                   = "metrosalud",
+  "Hospital Pablo Tobon Uribe"                   = "pablo_tobon",
+  "Clid"                                         = "clid",
+  "Clinica ABC"                                  = "abc",
+  "Hospital Venancio Diaz Diaz"                  = "venancio_diaz"
+)
+
+df_instituciones <- df_clean %>%
+  # 2. Identificador único por fila para evitar colapso en pivot_wider
+  mutate(.row_id = row_number()) %>%
+  
+  # 3. Eliminación de variables no deseadas para el formato ancho
+  select(-any_of(c(
+    "observations", "another_id", "age", 
+    "time_diagnosis", "time_symptoms", 
+    "time_clinical_debut", "time_insulin", "time_positive", 
+    "researcher_name", "age_status", "time_diagnosis_status",
+    "time_symptoms_status", "time_clinical_debut_status", 
+    "time_insulin_status", "time_positive_status"
+  ))) %>%
+
+  # 4. Variables binarias por institución y limpieza de cadenas (ANTES DEL PIVOT)
+  mutate(
+    inst_suffix        = nombres_inst_clean[as.character(institution)],
+    full_name_clean    = str_squish(str_to_lower(paste(first_name, last_name))),
+    inst_noel          = if_else(institution == "Clinica Noel", "Yes", "No"),
+    inst_mua           = if_else(institution == "Hospital Manuel Uribe Angel", "Yes", "No"),
+    inst_alma_mater    = if_else(institution == "Hospital Alma Mater de Antioquia", "Yes", "No"),
+    inst_hgm           = if_else(institution == "Hospital General de Medellin", "Yes", "No"),
+    inst_neurum        = if_else(institution == "Neurum", "Yes", "No"),
+    inst_san_vicente   = if_else(institution == "Hospital Universitario San Vicente Fundacion", "Yes", "No"),
+    inst_marco_fidel   = if_else(institution == "Hospital Marco Fidel Suarez", "Yes", "No"),
+    inst_metrosalud    = if_else(institution == "Metrosalud", "Yes", "No"),
+    inst_pablo_tobon   = if_else(institution == "Hospital Pablo Tobon Uribe", "Yes", "No"),
+    inst_clid          = if_else(institution == "Clid", "Yes", "No"),
+    inst_abc           = if_else(institution == "Clinica ABC", "Yes", "No"),
+    inst_venancio_diaz = if_else(institution == "Hospital Venancio Diaz Diaz", "Yes", "No")
+  ) %>%
+
+  # 5. Variables binarias por Meta-fuente ("Yes"/"No")
+  mutate(
+    meta_alta_complejidad = if_else(
+      inst_alma_mater == "Yes" | inst_pablo_tobon == "Yes" | inst_san_vicente == "Yes", 
+      "Yes", "No"
+    ),
+    meta_red_publica = if_else(
+      inst_mua == "Yes" | inst_hgm == "Yes" | inst_marco_fidel == "Yes" | 
+      inst_metrosalud == "Yes" | inst_venancio_diaz == "Yes", 
+      "Yes", "No"
+    ),
+    meta_centros_especializados = if_else(
+      inst_noel == "Yes" | inst_neurum == "Yes" | inst_clid == "Yes" | inst_abc == "Yes", 
+      "Yes", "No"
+    )
+  ) %>%
+
+  # 6. Detección Jerárquica de Duplicados
+  group_by(id_number) %>%
+  mutate(dup_by_id = if_else(n() > 1, "Yes", "No")) %>%
+  ungroup() %>%
+
+  group_by(full_name_clean) %>%
+  mutate(dup_by_name = if_else(n() > 1, "Yes", "No")) %>%
+  ungroup() %>%
+
+  group_by(id_number, full_name_clean) %>%
+  mutate(dup_by_id_name = if_else(n() > 1, "Yes", "No")) %>%
+  ungroup() %>%
+
+  group_by(id_number, birthdate_year) %>%
+  mutate(dup_by_id_dob = if_else(n() > 1, "Yes", "No")) %>%
+  ungroup() %>%
+
+  group_by(full_name_clean, birthdate_year) %>%
+  mutate(dup_by_name_dob = if_else(n() > 1, "Yes", "No")) %>%
+  ungroup() %>%
+
+  group_by(id_number, full_name_clean, birthdate_year) %>%
+  mutate(dup_exact_trio = if_else(n() > 1, "Yes", "No")) %>%
+  ungroup() %>%
+
+  # Categorización refinada del tipo de coincidencia
+  mutate(
+    is_duplicate = if_else(dup_by_id == "Yes" | dup_by_name == "Yes", "Yes", "No"),
+    
+    duplicate_match_type = case_when(
+      dup_exact_trio == "Yes" ~ "Exact Match (ID + Name + Birth Year)",
+      
+      # Coincidencia real con error de digitación en el año de nacimiento (ej. Fernando José)
+      dup_by_id_name == "Yes" & dup_exact_trio == "No" ~ "ID + Name Match with Different Birth Year (Typo in Birth Year)",
+      
+      dup_by_id_dob == "Yes" & dup_by_name_dob == "No" ~ "ID + Birth Year Match Only (Possible Typo in Name)",
+      dup_by_id_dob == "No" & dup_by_name_dob == "Yes" ~ "Name + Birth Year Match Only (Possible Typo in ID)",
+      
+      # Alertas / Conflictos de datos
+      dup_by_id == "Yes" & dup_by_id_name == "No" & dup_by_id_dob == "No" ~ "ID Match with Different Name and Birth Year (Possible ID Typo)",
+      dup_by_name == "Yes" & dup_by_id_name == "No" & dup_by_name_dob == "No" ~ "Name Match with Different Birth Year and ID (Homonym)",
+      
+      TRUE ~ "Unique Record"
+    )
+  ) %>%
+
+  # 7. Indicadores Intra e Inter-institucionales
+  group_by(id_number) %>%
+  mutate(
+    total_registros_paciente  = n(),
+    n_instituciones_distintas = n_distinct(institution),
+    dup_intra_institucional   = if_else(total_registros_paciente > 1 & n_instituciones_distintas == 1, "Yes", "No"),
+    dup_inter_institucional   = if_else(n_instituciones_distintas > 1, "Yes", "No")
+  ) %>%
+  ungroup() %>%
+
+  # 8. Despliegue de year_episode y year_episode_dm por institución
+  pivot_wider(
+    names_from = inst_suffix,
+    values_from = c(year_episode, year_episode_dm),
+    names_glue = "{.value}_{inst_suffix}"
+  ) %>%
+
+  # Remoción del identificador temporal
+  select(-.row_id) %>%
+
+  # 9. Limpieza final y reordenamiento estratégico
+  relocate(
+    inst_noel, inst_mua, inst_alma_mater, inst_hgm, inst_neurum, 
+    inst_san_vicente, inst_marco_fidel, inst_metrosalud, inst_pablo_tobon, 
+    inst_clid, inst_abc, inst_venancio_diaz,
+    meta_alta_complejidad, meta_red_publica, meta_centros_especializados,
+    .after = id_number
+  ) %>%
+  relocate(
+    dup_by_id, dup_by_name, dup_by_id_name, dup_by_id_dob, dup_by_name_dob, dup_exact_trio,
+    is_duplicate, duplicate_match_type,
+    total_registros_paciente, n_instituciones_distintas, 
+    dup_intra_institucional, dup_inter_institucional,
+    .after = last_col()
+  )
+```
+
+```{r}
+library(tidyverse)
+
+# ==============================================================================
+# 1. TABLA DE RESUMEN: CONTEO Y PORCENTAJE POR TIPO DE MATCH
+# ==============================================================================
+resumen_match_type <- df_instituciones %>%
+  count(duplicate_match_type, name = "total_registros") %>%
+  mutate(
+    porcentaje = round((total_registros / sum(total_registros)) * 100, 2)
+  ) %>%
+  arrange(desc(total_registros))
+
+print("--- RESUMEN DE REGISTROS POR TIPO DE MATCH ---")
+print(resumen_match_type)
+
+
+# ==============================================================================
+# 2. TABLA PARA REVISIÓN MANUAL: CASOS DE ALERTA (16 ID Typo + 5 Homónimos = 21)
+# ==============================================================================
+casos_revision_manual <- df_instituciones %>%
+  # Filtrar únicamente los 21 casos de alerta real
+  filter(
+    duplicate_match_type %in% c(
+      "ID Match with Different Name and Birth Year (Possible ID Typo)",
+      "Name Match with Different Birth Year and ID (Homonym)"
+    )
+  ) %>%
+  # Seleccionar variables epidemiológicas clave para auditar el conflicto
+  select(
+    duplicate_match_type,
+    id_number,
+    full_name_clean,
+    birthdate_year,
+    birthdate_month,
+    sex,
+    municipality_residence,
+    institution,
+    total_registros_paciente
+  ) %>%
+  # Ordenar de forma que los registros pareados queden juntos para facilitar la comparación
+  arrange(
+    duplicate_match_type,
+    if_else(
+      str_detect(duplicate_match_type, "ID Match"), 
+      as.character(id_number), 
+      full_name_clean
+    )
+  )
+
+# Abrir el visor interactivo de RStudio para la auditoría visual
+view(casos_revision_manual, title = "Revisión Casos de Alerta (21 registros)")
+```
+
+#### **Paso 8: Generación de grafos y auditoría de duplicados**
+
+Se construye la base de datos `df_preparado` adicionando las variables `row_id`, `nombre_clean` e `id_clean`. A diferencia del enfoque inicial, el algoritmo restringe la construcción del grafo exclusivamente a la base de datos `df_duplicados_validos`, la cual filtra únicamente los registros con patrones de coincidencia confirmados de alta calidad (`matches_validos`). Finalmente, la base de datos `df_con_id_paciente` genera la variable `grupo_paciente_id` para asignar un código único transversal a los clusters de duplicados (`GRP_XXXX`) y un código independiente a los registros únicos y alertas aisladas (`UNIQUE_XXXX`).
+
+La teoría de grafos se implementó para resolver la vinculación de registros fragmentados (*record linkage*), permitiendo agrupar de manera automatizada múltiples filas que pertenecen a un mismo paciente físico, incluso ante variaciones o errores tipográficos, pero evitando la sobre-fusión por falsos positivos.
+
+Su utilidad principal y la razón estadística de su uso se resumen en los siguientes aspectos:
+
+-   **Identificación de relaciones transitivas ponderadas**: Si un registro A comparte el mismo documento de identidad y año de nacimiento con un registro B, y el registro B comparte el mismo nombre y año de nacimiento con un registro C, la teoría de grafos deduce matemáticamente que A, B y C representan a la misma persona física.
+
+-   **Filtro de calidad e inclusión del año de nacimiento**: Para evitar la creación de "aristas espurias", el algoritmo solo dibuja conexiones basadas en el cruce de los tres anclas primarias (`id_number`, `full_name_clean` y `birthdate_year`). Esto permite enlazamientos válidos como los duplicados con error de digitación en la fecha de nacimiento (`ID + Name Match with Different Birth Year`), mientras previene la fusión accidental de homónimos o cédulas mal tipeadas a personas distintas.
+
+-   **Mapeo mediante componentes conectados**: Trata cada fila válida como un "nodo" y cada coincidencia probada como una "arista". Un "componente conectado" representa el clúster de registros entrelazados que conforman la huella digital completa de un paciente en el sistema.
+
+-   **Creación de un identificador maestro (`grupo_paciente_id`)**: Permite asignar un código único a todo el clúster. Esto fusiona los registros duplicados en un solo individuo real y preserva la individualidad de los registros únicos y de las 21 alertas aisladas.
+
+**Nota importante (Diagnóstico vs. Tratamiento)**:
+
+El Paso 7 actuó como un etiquetado diagnóstico jerárquico que levantó alertas detalladas por tipo de coincidencia. Sin embargo, su limitación era relacional: detectaba la coincidencia fila por fila, pero no la agrupaba en un único paciente.
+
+-   Si un paciente ingresa a tres hospitales con variaciones en el nombre o en la fecha, el Paso 7 marca las tres filas con su respectiva categoría de coincidencia, pero las mantiene como filas aisladas.
+
+-   El Paso 8 toma esos registros y aplica los grafos únicamente sobre los tipos de coincidencia válidos. Al entender que la fila 1 se une a la 2 (por ID y año) y la 2 se une a la 3 (por Nombre y año), las fusiona bajo un solo identificador (`grupo_paciente_id`). Mientras tanto, los 21 casos de alerta (cédulas en conflicto o homónimos) son excluidos del enlazamiento y tratados como registros independientes para no distorsionar la red.
+
+**Resúmenes de auditoría generados**:
+
+1.  **Resumen 1 (`resumen_tipos_match`)**: Mide la frecuencia de los patrones de coincidencia válidos (incluyendo los duplicados con error en año de nacimiento), permitiendo dimensionar el impacto de los errores de digitación en el sistema hospitalario.
+
+2.  **Resumen 2 (`tabla_presentacion`)**: Cuantifica cuántos pacientes reales únicos existen en la muestra y cuántos registros aporta cada uno (registros únicos, duplicados de 2 apariciones, 3 apariciones, etc.), logrando la conciliación exacta entre la suma total de historias clínicas ($4,743$) y el número real de individuos representados.
+
+3.  **Visor de auditoría (`auditoria_duplicados_completa`)**: Despliega la base de datos detallada agrupada por `grupo_paciente_id` para la inspección visual directa de los grupos consolidados.
+
+```{r}
+library(tidyverse)
+library(igraph)
+
+# ==============================================================================
+# 1. PREPARACIÓN Y CONSTRUCCIÓN DE GRAFO CON REGLAS DE MATCH VÁLIDAS
+# ==============================================================================
+
+# Asignar ID único por fila
+df_preparado <- df_instituciones %>%
+  mutate(
+    row_id = paste0("ROW_", row_number()),
+    nombre_clean = str_squish(str_to_lower(paste(first_name, last_name))),
+    id_clean = as.character(id_number)
+  )
+
+# Definir los 4 tipos de match que SÍ generan enlazamiento automático
+matches_validos <- c(
+  "Exact Match (ID + Name + Birth Year)",
+  "ID + Name Match with Different Birth Year (Typo in Birth Year)",
+  "ID + Birth Year Match Only (Possible Typo in Name)",
+  "Name + Birth Year Match Only (Possible Typo in ID)"
+)
+
+# Filtrar solo los registros con match válido para armar la red de duplicados
+df_duplicados_validos <- df_preparado %>%
+  filter(duplicate_match_type %in% matches_validos)
+
+# Crear aristas: Conectar solo registros que cumplan las reglas de match válidas
+aristas <- bind_rows(
+  df_duplicados_validos %>% select(from = row_id, to = nombre_clean),
+  df_duplicados_validos %>% select(from = row_id, to = id_clean)
+)
+
+# Generar el grafo y calcular los componentes conectados
+g <- graph_from_data_frame(aristas, directed = FALSE)
+componentes <- components(g)
+
+# Mapear el ID de grupo de vuelta a cada fila usando su 'row_id'
+mapa_grupos <- tibble(
+  row_id = names(componentes$membership),
+  grupo_num = componentes$membership
+) %>%
+  filter(str_starts(row_id, "ROW_"))
+
+# Definir condición de registro único (Incluye 'Unique Record' y las 21 Alertas)
+df_con_id_paciente <- df_preparado %>%
+  left_join(mapa_grupos, by = "row_id") %>%
+  mutate(
+    # Las alertas y los únicos verdaderos se clasifican como no enlazados en el grafo
+    es_enlazado_grafo = duplicate_match_type %in% matches_validos,
+    
+    # Numeración independiente consecutiva para los únicos y alertas
+    unique_num = if_else(!es_enlazado_grafo, cumsum(!es_enlazado_grafo), NA_integer_)
+  ) %>%
+  mutate(
+    grupo_paciente_id = if_else(
+      !es_enlazado_grafo,
+      paste0("UNIQUE_", str_pad(unique_num, width = 4, pad = "0")),
+      paste0("GRP_", str_pad(grupo_num, width = 4, pad = "0"))
+    ),
+    es_duplicado = es_enlazado_grafo
+  ) %>%
+  select(-row_id, -grupo_num, -unique_num, -es_enlazado_grafo)
+
+# ==============================================================================
+# 2. RESUMEN 1: TIPOS DE MATCH EN REGISTROS DUPLICADOS ENLAZADOS
+# ==============================================================================
+
+resumen_tipos_match <- df_con_id_paciente %>%
+  filter(es_duplicado) %>%
+  count(duplicate_match_type, name = "total_registros") %>%
+  mutate(porcentaje = round((total_registros / sum(total_registros)) * 100, 2))
+
+print("=== RESUMEN DE TIPOS DE MATCH EN REGISTROS DUPLICADOS ===")
+print(resumen_tipos_match)
+
+# ==============================================================================
+# 3. RESUMEN 2: TRAZABILIDAD Y REAGRUPACIÓN REAL DE PACIENTES
+# ==============================================================================
+
+frecuencia_pacientes <- df_con_id_paciente %>%
+  group_by(grupo_paciente_id, es_duplicado) %>%
+  summarise(n_registros = n(), .groups = "drop") %>%
+  group_by(es_duplicado, n_registros) %>%
+  summarise(
+    n_pacientes = n(),
+    total_registros = sum(n_registros),
+    .groups = "drop"
+  )
+
+tabla_presentacion <- frecuencia_pacientes %>%
+  mutate(
+    categoria = case_when(
+      !es_duplicado ~ "Registros Únicos / Alertas (Sin enlazar)",
+      TRUE ~ paste("Duplicados de", n_registros, "apariciones")
+    )
+  ) %>%
+  select(categoria, n_pacientes, total_registros) %>%
+  bind_rows(
+    summarise(
+      .,
+      categoria = "TOTAL",
+      n_pacientes = sum(n_pacientes),
+      total_registros = sum(total_registros)
+    )
+  )
+
+print("=== TABLA DE TRAZABILIDAD CORREGIDA Y UNIFICADA ===")
+print(tabla_presentacion)
+
+# ==============================================================================
+# 4. BASE DE DATOS DETALLADA PARA INSPECCIÓN CON VIEW()
+# ==============================================================================
+
+auditoria_duplicados_completa <- df_con_id_paciente %>%
+  filter(es_duplicado) %>%
+  select(
+    grupo_paciente_id,
+    first_name, 
+    last_name, 
+    id_number, 
+    identity_document_type, 
+    institution, 
+    duplicate_match_type
+  ) %>%
+  arrange(grupo_paciente_id, first_name)
+
+# Desplegar la tabla para inspección visual
+view(auditoria_duplicados_completa, title = "Auditoría Duplicados Enlazados")
+```
+
+#### Paso 9: Solución de discrepancias en variables de los pacientes duplicados
+
+**Nota importante:** Este paso tuvo un cambio dado que las variables year_consultation y month_consultation se conservaron.
+
+**Matriz de toma de decisiones:**
+
+**REGLA R0**: Aplicado a variables de identificación
+
+*Variables aplicables:* identity_document_type, id_number, first_name, last_name.
+
+*Criterios de decisión:*
+
+1.  Selección del Registro Prioritario (Fila Ganadora):
+
+-   Se evalúa cada fila dentro del grupo de duplicados asignando un puntaje ordinal a 'identity_document_type': 5 = Citizenship ID / cédula de ciudadanía 4 = Foreigner ID / cédula de extranjería 3 = Identity Card 2 = Birth Certificate 1 = Other ID Document 0 = Otro / Desconocido
+-   Se selecciona la fila que obtenga el puntaje máximo (score_doc).
+-   En caso de empate en el puntaje máximo entre varias filas, se toma la primera de ellas (escalar de índice idx_prio).
+
+2.  Tipo y Número de Documento (identity_document_type, id_number):
+
+-   Se adoptan de manera ESTRICTA e INDIVISIBLE el 'identity_document_type' y el 'id_number' pertenecientes a la Fila Ganadora identificada en el paso 1.
+
+3.  Nombres y Apellidos (first_name, last_name):
+
+-   Criterio Principal: Se toma el 'first_name' y 'last_name' de la Fila Ganadora identificada en el paso 1 (siempre que contenga un valor válido y no sea "Missing", "Not Applicable" o vacío).
+-   Criterio de Respaldo / Desempate (Fallback): Si la Fila Ganadora tiene el nombre o apellido ausente/vacío, se busca entre las demás filas del grupo y se selecciona la cadena de MAYOR LONGITUD DE TEXTO (nchar).
+
+**REGLA R1:** Aplicado a variables clínicas (peor escenario prevalece sobre el mejor escenario = "Yes" \> "No")
+
+*Variables aplicables:* diagnostic_codes/0 a diagnostic_codes/9 - hospital_diagnosis - insulin_therapy, insulin_types/0 a insulin_types/12, insulin_pump - glucose_monitoring, glucometria, other_hypoglycemic - autoantibodies - ant_familiary_dm1, ant_familiary_dm2, ant_familiary_dm, ant_mother_gestacional - comp_renal, comp_eyes, comp_foot, amputation, hta, cvd, obesity, covid_19 - dka_history, hypoglycemia, mental_health, other_autoimmune, death.
+
+*Criterio de decisión:*
+
+Jerarquía estricta: 'Yes' \> 'No' \> 'Not Applicable' / 'Missing' - Si la condición, complicación, antecedente, tratamiento o intervención del investigador fue documentada con 'Yes' en AL MENOS UNA de las atenciones, se asigna 'Yes' para todas las filas del paciente.
+
+**REGLA R2:** Aplicada a variables de contexto basadas en el máximo "year_episode\_\*\` (MM/AAAA)
+
+*Variables aplicables:* sex - country_birth, birth_department, municipality_birth - country_residence, department_residence, municipality_residence, another_municipality_res - address_res, neighborhood_residence, commune_residence, area_residence - healthcare_system - diagnostic_confirmation, diagnostic_residency, diagnostic_site, another_insulin.
+
+*Criterio de decisión:*
+
+Se evalúan las fechas en todas las columnas year_episode\_\* (convertidas a formato fecha real desde MM/AAAA en el código de este paso). - Prevalecen las respuestas de la atención/fila correspondiente a la FECHA MÁS RECIENTE del paciente. - En caso de empate en la fecha más reciente, prevalece el valor válido sobre el faltante (NA / Missing).
+
+**REGLA R3:** Aplicada a variables históricas
+
+*Variables aplicables:* birthdate_year - year_diagnosis - year_symptoms - year_clinical_debut - year_insulin - year_positive_ab_lab -year_consultation
+
+*Criterio de decisión:*
+
+Prevalece el MENOR valor numérico/cronológico válido (año o fecha más antigua reportada). - Asume que el registro inicial o más lejano en el tiempo es el más cercano al evento real.
+
+**REGLA R4:** Aplicada a variables de meses
+
+*Variables aplicables:* birthdate_month - month_diagnosis - month_symptoms - month_clinical_debut - month_insulin - month_cosultation
+
+*Criterio de decisión:*
+
+Ante discrepancias en el mes dentro del mismo año (o en ausencia del año), prevalece el PRIMER MES reportado cronológicamente (menor número de mes: Enero \[1\] \> Febrero \[2\] \> ... \> Diciembre \[12\]).
+
+**REGLA R5:** Aplicada a la fecha de fallecimiento
+
+*Variable aplicable:* death_date.
+
+*Criterio de decisión:*
+
+Ante discrepancias en la fecha reportada entre registros duplicados del mismo grupo, prevalece la **FECHA MÁS ANTIGUA** expresada en su formato estándar (`YYYY-MM-DD`).
+
+-   Si existen fechas válidas, se parsean formalmente como objeto de fecha para comparar cronológicamente sin distorsionar el texto ni convertirlo a números ordinales, preservando el dato real.
+
+-   Si no hay fechas válidas pero la variable contiene `"Not Applicable"`, se asigna dicho valor.
+
+-   En ausencia de datos válidos o aplicables, se asigna `NA_character_`.
+
+**El flujo exacto de trabajo:** Se ejecuta sobre el dataset original sin alterar el número de registros:
+
+1.  **Sobre la base completa (`df_con_id_paciente`, 3,822 registros):** Se aplica la estandarización de fechas (`year_episode`), la creación de las dummys de investigadores (`researcher_name`) y el cálculo de `fecha_max_episode`.
+
+2.  **Filtrado / División:** Se separan los registros en dos conjuntos:
+
+    -   **Duplicados (`GRP_`):** Se les aplica el algoritmo de matriz de consenso (reglas R0 a R5) para resolver las discrepancias entre sus diferentes registros.
+
+    -   **Únicos (`UNIQUE_`):** Se dejan completamente intactos.
+
+3.  **Reunificación:** Se unen ambos conjuntos para obtener la base final de **3,822 registros** (con los duplicados homogeneizados y sin discrepancias internalizadas).
+
+**Nota:** Se crea la base de datos llamada ***bd_homogeneizada***. Esta base de datos contiene los 3822 registros y 171 variables.
+
+**Paso 1:**
+
+1.  **Limpieza y Estandarización de Fechas (`columnas year_episode`):**
+
+    -   Remueve caracteres especiales/basura al inicio y final (`*`, `,`, etc.).
+
+    -   Normaliza textos de meses en español e inglés a números (`01`–`12`).
+
+    -   Convierte años de 2 dígitos a 4 dígitos y formatea de forma homogénea a `MM/AAAA`.
+
+2.  **Creación de Variables Dummy para Investigadores:**
+
+    -   Transforma la columna `researcher_name` en variables binarias independientes (`"Yes"` / `"No"`) por cada investigador para preservar la trazabilidad de captura.
+
+3.  **Cálculo de la Fecha Máxima de Episodio (`fecha_max_episode`):**
+
+    -   Evalúa de forma horizontal (*rowwise*) todas las fechas registradas en las columnas `year_episode_*` para cada fila y extrae la fecha válida más reciente.
+
+**PASO 2:**
+
+Para optimizar el rendimiento y garantizar la integridad de los datos, la base se separa en dos subconjuntos:
+
+-   **Subconjunto Duplicados (`GRP_`):** Registros agrupados que requieren resolución de discrepancias.
+
+-   **Subconjunto Únicos (`UNIQUE_`):** Registros de pacientes individuales que se separan para **permanecer 100% intactos**.
+
+**PASO 3:**
+
+Dentro de cada grupo de duplicados (`group_by(grupo_paciente_id)`), se aplican las reglas jerárquicas:
+
+1.  **Regla R0 (Identificación y Fila Ganadora - Pasos 3.1 a 3.3):**
+
+    -   **Jerarquía de Documento:** Asigna puntaje según la validez legal del tipo de documento (`Cédula` = 5 $\rightarrow$ `Extranjería` = 4 $\rightarrow$ `Tarjeta ID` = 3 $\rightarrow$ `Registro Civil` = 2 $\rightarrow$ `Otro` = 1) e identifica la **Fila Ganadora** (`idx_prio`).
+
+    -   **Adopción de Datos:** Adopta el tipo y número de documento de la Fila Ganadora. Para nombres y apellidos, adopta los de la fila ganadora o busca la cadena de mayor longitud (`nchar`) entre las filas del grupo si están ausentes.
+
+    -   **Limpieza de Traslape:** Elimina duplicaciones del segundo nombre en la variable de apellido.
+
+2.  **Reglas R1 a R5 (Homogeneización Epidemiológica - Paso 3.4):**
+
+    -   **R1 (Prevalencia Positiva):** Asigna `"Yes"` si la condición (complicaciones, comorbilidades, insulinas, laboratorios) fue reportada como `"Yes"` en al menos una atención del paciente (`"Yes"` \> `"No"` \> `"Not Applicable"`).
+
+    -   **R2 (Recencia Temporal):** Para variables sociodemográficas y de afiliación, adopta los datos registrados en la fecha de episodio más reciente (`fecha_max_episode`).
+
+    -   **R3 (Mínimo Histórico):** Para variables de debut (años de inicio de síntomas, diagnóstico, insulina) y fecha de muerte, selecciona el **menor valor/año histórico**.
+
+    -   **R4 (Primer Mes Cronológico):** Selecciona el primer mes del año (menor valor ordinal `1`–`12`) para el inicio de eventos.
+
+    -   **R5 (Fecha de fallecimiento más antigua)**
+
+**PASO 4:**
+
+1.  **Coerción de Tipos:** Convierte todas las columnas de ambos subconjuntos a tipo caracter (`as.character`) para evitar conflictos en la combinación.
+
+2.  **Reunificación:** Une verticalmente los registros duplicados corregidos (`bd_duplicados_clean`) con los registros únicos intactos (`bd_unicos_clean`) usando `bind_rows()`.
+
+3.  **Auditoría Final:** Imprime una verificación en consola para validar que el conteo total de filas de la base reunificada coincida exactamente con el dataset original.
+
+```{r}
+library(tidyverse)
+
+estandarizar_fechas_rapido <- function(x) {
+  res <- as.character(x)
+  
+  # ----------------------------------------------------------------------------
+  # PASO 0: LIMPIEZA DE BASURA AL INICIO, AL FINAL Y FECHAS PEGADAS
+  # ----------------------------------------------------------------------------
+  
+  # A. Separar fechas pegadas por espacios sin coma (ej. "01/2004 03/2014" -> "01/2004, 03/2014")
+  res <- str_replace_all(res, "(\\b\\d{1,2}/\\d{2,4}|\\b(19|20)\\d{2})\\s+(\\d{1,2}/\\d{2,4}|(19|20)\\d{2}\\b)", "\\1, \\3")
+  
+  # B. Eliminar símbolos no alfanuméricos al INICIO y al FINAL de toda la cadena
+  res <- str_replace_all(res, "^[^a-zA-Z0-9]+|[^a-zA-Z0-9]+$", "")
+  
+  # C. Eliminar asteriscos, comas dobles u otros símbolos especiales internos
+  res <- str_replace_all(res, "\\*", "")
+  res <- str_replace_all(res, ",\\s*,", ",") # Elimina comas duplicadas (ej. "01/2018,, 02/2019")
+  
+  # ----------------------------------------------------------------------------
+  # PASO 1 EN ADELANTE: ESTANDARIZACIÓN Y MAPEO VECTORIZADO
+  # ----------------------------------------------------------------------------
+  
+  meses_patron <- "(?i)\\b(ene|jan|enero|january|feb|febrero|february|mar|marzo|march|abr|apr|abril|april|may|mayo|jun|junio|june|jul|julio|july|ago|aug|agosto|august|sep|sept|septiembre|september|oct|octubre|october|nov|noviembre|november|dic|dec|diciembre|december)"
+  
+  # 1. Reemplazar comas internas por barras en formatos numéricos (ej. 12,2011 -> 12/2011)
+  res <- str_replace_all(res, "\\b(\\d{1,2}),(\\d{2,4})\\b", "\\1/\\2")
+  
+  # 2. Convertir meses en texto a números
+  res <- str_replace_all(res, paste0(meses_patron, "[-/\\s]*(\\d{2,4})\\b"), function(m) {
+    m_lower <- str_to_lower(m)
+    mes_num <- case_when(
+      str_detect(m_lower, "^(ene|jan)") ~ "01",
+      str_detect(m_lower, "^feb")       ~ "02",
+      str_detect(m_lower, "^mar")       ~ "03",
+      str_detect(m_lower, "^(abr|apr)") ~ "04",
+      str_detect(m_lower, "^may")       ~ "05",
+      str_detect(m_lower, "^jun")       ~ "06",
+      str_detect(m_lower, "^jul")       ~ "07",
+      str_detect(m_lower, "^(ago|aug)") ~ "08",
+      str_detect(m_lower, "^sep")       ~ "09",
+      str_detect(m_lower, "^oct")       ~ "10",
+      str_detect(m_lower, "^nov")       ~ "11",
+      str_detect(m_lower, "^(dic|dec)") ~ "12",
+      TRUE ~ "01"
+    )
+    anio <- str_extract(m, "\\d{2,4}$")
+    
+    anio_full <- case_when(
+      is.na(anio) ~ "",
+      nchar(anio) == 2 ~ paste0("20", anio),
+      TRUE ~ anio
+    )
+    
+    paste0(mes_num, "/", anio_full)
+  })
+  
+  # 3. Estandarizar meses a 2 dígitos y años a 4 dígitos
+  res <- str_replace_all(res, "\\b(\\d{1,2})/(\\d{2,4})\\b", function(m) {
+    sapply(m, function(val) {
+      if (is.na(val) || val == "") return(val)
+      partes <- str_split(val, "/")[[1]]
+      mes <- sprintf("%02d", as.numeric(partes[1]))
+      anio <- partes[2]
+      if (!is.na(anio) && nchar(anio) == 2) anio <- paste0("20", anio)
+      paste0(mes, "/", anio)
+    }, USE.NAMES = FALSE)
+  })
+  
+  # Limpieza final de espacios sobrantes y símbolos residuales en bordes
+  res <- str_replace_all(res, "^[^a-zA-Z0-9]+|[^a-zA-Z0-9]+$", "")
+  res <- str_squish(res)
+  
+  return(res)
+}
+
+# ------------------------------------------------------------------------------
+# PASO 1.1: APLICACIÓN OPTIMIZADA Y CÁLCULO DE FECHA MÁXIMA
+# ------------------------------------------------------------------------------
+bd_preparada <- df_con_id_paciente %>%
+  mutate(
+    across(
+      starts_with("year_episode"),
+      estandarizar_fechas_rapido
+    )
+  )
+
+# 1.2. Fecha máxima de episodio por fila (Soporta múltiples fechas separadas por comas)
+bd_preparada <- bd_preparada %>%
+  rowwise() %>%
+  mutate(
+    fecha_max_episode = {
+      # Seleccionar todas las columnas que empiezan por year_episode (excepto _dm)
+      ep_cols <- c_across(starts_with("year_episode") & !starts_with("year_episode_dm"))
+      ep_texto <- paste(ep_cols[!is.na(ep_cols) & !ep_cols %in% c("Missing", "Not Applicable", "")], collapse = ", ")
+      
+      # 1. Extraer todas las fechas formato mm/aaaa
+      fechas_mmaaaa <- unlist(str_extract_all(ep_texto, "\\b\\d{2}/\\d{4}\\b"))
+      
+      # 2. Extraer fechas que sean solo el año de 4 dígitos
+      fechas_aaaa   <- unlist(str_extract_all(ep_texto, "\\b(19|20)\\d{2}\\b"))
+      
+      # Convertir los años solos a 01/aaaa si no fueron capturados ya dentro de mm/aaaa
+      if (length(fechas_mmaaaa) > 0) {
+        anios_en_mmaaaa <- str_extract(fechas_mmaaaa, "\\d{4}")
+        fechas_aaaa     <- fechas_aaaa[!fechas_aaaa %in% anios_en_mmaaaa]
+      }
+      fechas_aaaa_format <- paste0("01/", fechas_aaaa)
+      
+      # Consolidar todo el vector de fechas encontradas en la fila
+      todas_fechas_str <- c(fechas_mmaaaa, fechas_aaaa_format)
+      todas_fechas_str <- todas_fechas_str[todas_fechas_str != "01/"]
+      
+      if (length(todas_fechas_str) == 0) {
+        as.Date(NA)
+      } else {
+        fechas_parsed <- suppressWarnings(as.Date(paste0("01/", todas_fechas_str), format = "%d/%m/%Y"))
+        fechas_validas <- fechas_parsed[!is.na(fechas_parsed)]
+        
+        if (length(fechas_validas) == 0) as.Date(NA) else max(fechas_validas)
+      }
+    }
+  ) %>%
+  ungroup()
+
+
+# ------------------------------------------------------------------------------
+# PASO 2: DIVISIÓN DE LA BASE DE DATOS
+# ------------------------------------------------------------------------------
+
+# Subconjunto A: Registros duplicados (a los que se aplicará el consenso de discrepancias)
+bd_duplicados <- bd_preparada %>%
+  filter(str_detect(grupo_paciente_id, "^GRP_"))
+
+# Subconjunto B: Registros únicos (intactos)
+bd_unicos <- bd_preparada %>%
+  filter(str_detect(grupo_paciente_id, "^UNIQUE_"))
+
+
+# ------------------------------------------------------------------------------
+# PASO 3: ALGORITMO DE DISCREPANCIAS (Exclusivo para Duplicados - GRP_)
+# ------------------------------------------------------------------------------
+
+orden_meses <- c(
+  "January"=1, "February"=2, "March"=3, "April"=4, "May"=5, "June"=6,
+  "July"=7, "August"=8, "September"=9, "October"=10, "November"=11, "December"=12,
+  "Enero"=1, "Febrero"=2, "Marzo"=3, "Abril"=4, "Mayo"=5, "Junio"=6,
+  "Julio"=7, "Agosto"=8, "Septiembre"=9, "Octubre"=10, "Noviembre"=11, "Diciembre"=12
+)
+
+bd_duplicados_homogeneizada <- bd_duplicados %>%
+  group_by(grupo_paciente_id) %>%
+  
+  # --- Paso 3.1: Asignar puntajes de jerarquía con case_when explícito ---
+  mutate(
+    score_doc = case_when(
+      identity_document_type %in% c("Citizenship ID", "cedula de ciudadanía") ~ 5,
+      identity_document_type %in% c("Foreigner ID", "cedula de extranjería")   ~ 4,
+      identity_document_type == "Identity Card"                               ~ 3,
+      identity_document_type == "Birth Certificate"                           ~ 2,
+      identity_document_type == "Other ID Document"                           ~ 1,
+      TRUE                                                                    ~ 0
+    ),
+    idx_prio = which.max(score_doc)[1]
+  ) %>%
+  
+  # --- Paso 3.2: Asignar identificadores y nombres ---
+  mutate(
+    identity_document_type = as.character(first(identity_document_type[idx_prio])),
+    id_number               = as.character(first(id_number[idx_prio])),
+    
+    first_name = {
+      fn_prio <- first(first_name[idx_prio])
+      
+      if (!is.na(fn_prio) && !fn_prio %in% c("Missing", "Not Applicable", "")) {
+        as.character(fn_prio)
+      } else {
+        vals <- first_name[!first_name %in% c("Missing", "Not Applicable", NA, "")]
+        if (length(vals) == 0) "Missing" else as.character(vals[which.max(nchar(vals))])
+      }
+    },
+    
+    last_name = {
+      ln_prio <- first(last_name[idx_prio])
+      
+      if (!is.na(ln_prio) && !ln_prio %in% c("Missing", "Not Applicable", "")) {
+        as.character(ln_prio)
+      } else {
+        vals <- last_name[!last_name %in% c("Missing", "Not Applicable", NA, "")]
+        if (length(vals) == 0) "Missing" else as.character(vals[which.max(nchar(vals))])
+      }
+    }
+  ) %>%
+  
+  # --- Paso 3.3: Limpieza de traslape entre nombres y apellidos ---
+  mutate(
+    last_name = case_when(
+      str_detect(first_name, "\\s+") ~ {
+        segundo_nombre <- str_extract(first_name, "\\S+$")
+        if_else(
+          str_detect(last_name, paste0("^", segundo_nombre, "\\b")),
+          str_trim(str_remove(last_name, paste0("^", segundo_nombre, "\\b"))),
+          last_name
+        )
+      },
+      TRUE ~ last_name
+    )
+  ) %>%
+  
+  select(-score_doc, -idx_prio) %>%
+  
+  # --- Paso 3.4: Aplicación de Reglas R1, R2, R3, R4 y R5 ---
+  mutate(
+    # --- REGLA R1: PREVALENCIA POSITIVA ("Yes" > "No") ---
+    across(
+      c(
+        starts_with("diagnostic_codes/"),
+        hospital_diagnosis,
+        insulin_therapy, starts_with("insulin_types/"), insulin_pump,
+        glucose_monitoring, glucometria, other_hypoglycemic,
+        autoantibodies, starts_with("ant_"),
+        comp_renal, comp_eyes, comp_foot, amputation, hta, cvd, obesity, covid_19,
+        dka_history, hypoglycemia, mental_health, other_autoimmune, death
+      ),
+      ~ {
+        vals <- .x[.x %in% c("Yes", "No")]
+        if ("Yes" %in% vals) "Yes"
+        else if ("No" %in% vals) "No"
+        else if ("Not Applicable" %in% .x) "Not Applicable"
+        else {
+          val_val <- .x[!.x %in% c("Missing", "Not Applicable", NA, "")]
+          if (length(val_val) > 0) as.character(val_val[1]) else NA_character_
+        }
+      }
+    ),
+
+    # --- REGLA R2: RECENCIA TEMPORAL (MÁXIMO fecha_max_episode) ---
+    across(
+      c(
+        sex, country_birth, birth_department, municipality_birth,
+        country_residence, department_residence, municipality_residence, another_municipality_res,
+        address_res, neighborhood_residence, commune_residence, area_residence,
+        healthcare_system, diagnostic_confirmation, diagnostic_residency, diagnostic_site, 
+        another_insulin
+      ),
+      ~ {
+        validos_mask <- !.x %in% c("Missing", "Not Applicable", NA, "")
+        
+        if (any(validos_mask)) {
+          fechas_validas <- fecha_max_episode
+          fechas_validas[!validos_mask] <- as.Date("1900-01-01")
+          
+          if (all(is.na(fechas_validas))) {
+            as.character(.x[validos_mask][1])
+          } else {
+            idx_max <- which.max(replace_na(fechas_validas, as.Date("1900-01-01")))
+            as.character(.x[idx_max])
+          }
+        } else if ("Not Applicable" %in% .x) {
+          "Not Applicable"
+        } else {
+          NA_character_
+        }
+      }
+    ),
+
+    # --- REGLA R3: MÍNIMO HISTÓRICO PARA AÑOS (Excluye death_date) ---
+    across(
+      c(birthdate_year, year_diagnosis, year_symptoms, year_clinical_debut, year_insulin, year_positive_ab_lab, year_consultation),
+      ~ {
+        vals_validos <- .x[!.x %in% c("Missing", "Not Applicable", NA, "")]
+        nums <- suppressWarnings(as.numeric(vals_validos))
+        nums <- nums[!is.na(nums)]
+        
+        if (length(nums) > 0) {
+          as.character(min(nums, na.rm = TRUE))
+        } else if ("Not Applicable" %in% .x) {
+          "Not Applicable"
+        } else {
+          NA_character_
+        }
+      }
+    ),
+
+    # --- REGLA R4: PRIMER MES CRONOLÓGICO ---
+    across(
+      c(birthdate_month, month_diagnosis, month_symptoms, month_clinical_debut, month_insulin, month_consultation),
+      ~ {
+        vals <- .x[!.x %in% c("Missing", "Not Applicable", NA, "")]
+        if (length(vals) > 0) {
+          nums <- suppressWarnings(as.numeric(vals))
+          if (!all(is.na(nums))) {
+            as.character(vals[which.min(nums)])
+          } else {
+            score_m <- orden_meses[vals]
+            score_m[is.na(score_m)] <- 99
+            as.character(vals[which.min(score_m)])
+          }
+        } else if ("Not Applicable" %in% .x) {
+          "Not Applicable"
+        } else {
+          NA_character_
+        }
+      }
+    ),
+
+    # --- REGLA R5: RESOLUCIÓN EXPLÍCITA PARA FECHA DE FALLECIMIENTO (death_date) ---
+    death_date = {
+      vals_validos <- death_date[!death_date %in% c("Missing", "Not Applicable", NA, "")]
+      
+      if (length(vals_validos) > 0) {
+        # Convertir a Date para tomar la menor fecha confirmada
+        fechas_parsed <- suppressWarnings(as.Date(as.character(vals_validos)))
+        fechas_ok <- fechas_parsed[!is.na(fechas_parsed)]
+        
+        if (length(fechas_ok) > 0) {
+          as.character(min(fechas_ok)) # Devuelve "YYYY-MM-DD"
+        } else {
+          NA_character_
+        }
+      } else {
+        # Si no hay fecha válida de fallecimiento, asigna NA nativo de R
+        NA_character_
+      }
+    }
+  ) %>%
+  ungroup()
+
+
+# ------------------------------------------------------------------------------
+# PASO 4: REUNIFICACIÓN Y ESTANDARIZACIÓN FINAL
+# ------------------------------------------------------------------------------
+
+# Convertir todas las columnas a character para evitar inconsistencias al unir
+bd_duplicados_clean <- bd_duplicados_homogeneizada %>%
+  mutate(across(everything(), as.character))
+
+bd_unicos_clean <- bd_unicos %>%
+  mutate(across(everything(), as.character))
+
+# Unión de registros y estandarización estricta de death_date y death_date_status
+bd_homogeneizada <- bind_rows(bd_duplicados_clean, bd_unicos_clean) %>%
+  mutate(
+    # 1. Todo valor que no sea fecha 'YYYY-MM-DD' pasa a NA nativo tipo Date
+    death_date = suppressWarnings(
+      as.Date(
+        if_else(death_date %in% c("Not Applicable", "Missing"), NA_character_, death_date),
+        format = "%Y-%m-%d"
+      )
+    ),
+    
+    # 2. Generar death_date_status de manera uniforme para el 100% de los registros
+    death_date_status = factor(
+      case_when(
+        death == "No" ~ "Not Applicable",
+        death == "Yes" & !is.na(death_date) ~ "Valid",
+        death == "Yes" & is.na(death_date) ~ NA_character_,
+        TRUE ~ "Not Applicable"
+      ),
+      levels = c("Valid", "Not Applicable")
+    )
+  ) %>%
+  relocate(death_date_status, .after = death_date)
+
+# Verificación de integridad
+cat("==================================================\n")
+cat("VERIFICACIÓN FINAL DE REGISTROS Y DATO FALLECIMIENTO\n")
+cat("==================================================\n")
+cat("Registros en base inicial (df_con_id_paciente):", nrow(df_con_id_paciente), "\n")
+cat("Registros únicos no alterados (UNIQUE_):      ", nrow(bd_unicos_clean), "\n")
+cat("Registros duplicados corregidos (GRP_):        ", nrow(bd_duplicados_clean), "\n")
+cat("Total de registros en base final reunificada:   ", nrow(bd_homogeneizada), "\n")
+cat("Tipo de dato final de 'death_date':            ", class(bd_homogeneizada$death_date), "\n")
+cat("Distribución en 'death_date_status':\n")
+print(table(bd_homogeneizada$death_date_status, useNA = "ifany"))
+```
+
+#### Paso 10: Auditoría solución de discrepancias en variables de los pacientes duplicados
+
+Este código genera ***tablas de resumen*** identificando si todavía existen discrepancias en los duplicados no solucionadas. Adicionalmente genera una base de datos ***Discrepancias Resueltas (Pre vs Post)*** en donde se puede evidenciar el grupo_paciente_id, institucion, variable, valor_original y valor_final_corregido.
+
+```{r}
+library(tidyverse)
+library(janitor)
+
+# ==============================================================================
+# PASO 10: AUDITORÍA Y CONTROL DE CALIDAD DE LA BASE HOMOGENEIZADA
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# 1. AUDITORÍA DE DIMENSIONES Y CONSERVACIÓN DE REGISTROS
+# ------------------------------------------------------------------------------
+
+total_esperado <- 4743
+total_obtenido <- nrow(bd_homogeneizada)
+
+audit_dimensiones <- tibble(
+  Métrica = c("Registros esperados", "Registros obtenidos en bd_homogeneizada", "Diferencia de registros"),
+  Valor   = c(total_esperado, total_obtenido, total_obtenido - total_esperado),
+  Estado  = if_else(total_obtenido == total_esperado, "PASSED", "FAILED")
+)
+
+# ------------------------------------------------------------------------------
+# 2. AUDITORÍA DE CONSISTENCIA EN DUPLICADOS (GRP_)
+# Verifica que dentro de cada grupo 'GRP_' NO existan valores inconsistentes
+# ------------------------------------------------------------------------------
+
+variables_criticas <- c(
+  # Identificadores y datos demográficos primarios
+  "first_name", "last_name", "identity_document_type", "id_number", 
+  "sex", "birthdate_year", "neighborhood_residence", "municipality_residence", 
+  "healthcare_system",
+
+  # Historia clínica y diagnóstico
+  "year_symptoms", "year_clinical_debut", "year_diagnosis", "hospital_diagnosis", 
+  "year_episode", "year_episode_dm",
+
+  # Tratamientos e intervenciones
+  "year_insulin", "insulin_therapy", "insulin_pump",
+
+  # Complicaciones y seguimiento
+  "comp_renal", "comp_eyes", "comp_foot", "dka_history", 
+  "year_positive_ab_lab", "death"
+)
+
+# Filtrar únicamente las variables presentes en la base homogeneizada
+vars_presentes <- intersect(variables_criticas, names(bd_homogeneizada))
+
+audit_discrepancias_grp <- bd_homogeneizada %>%
+  filter(str_detect(grupo_paciente_id, "^GRP_")) %>%
+  mutate(across(all_of(vars_presentes), as.character)) %>%
+  group_by(grupo_paciente_id) %>%
+  summarise(
+    across(
+      all_of(vars_presentes),
+      ~ n_distinct(.x, na.rm = TRUE),
+      .names = "n_distinct_{.col}"
+    ),
+    .groups = "drop"
+  ) %>%
+  summarise(
+    across(
+      starts_with("n_distinct_"),
+      ~ sum(.x > 1),
+      .names = "grupos_con_discrepancia_{.col}"
+    )
+  ) %>%
+  pivot_longer(
+    cols = everything(),
+    names_to = "Variable",
+    names_prefix = "grupos_con_discrepancia_n_distinct_",
+    values_to = "Grupos_Con_Discrepancia_Residual"
+  ) %>%
+  mutate(
+    Estado = if_else(Grupos_Con_Discrepancia_Residual == 0, "PASSED", "FAILED")
+  )
+
+# ------------------------------------------------------------------------------
+# 3. AUDITORÍA DE VALORES FALTANTES Y ESTRUCTURA GENERAL
+# ------------------------------------------------------------------------------
+
+audit_completitud <- bd_homogeneizada %>%
+  summarise(
+    total_filas = n(),
+    id_paciente_na = sum(is.na(grupo_paciente_id) | grupo_paciente_id == ""),
+    id_number_na   = sum(is.na(id_number) | id_number %in% c("Missing", "Not Applicable", "")),
+    sex_na         = sum(is.na(sex) | sex %in% c("Missing", "Not Applicable", ""))
+  ) %>%
+  pivot_longer(
+    cols = everything(),
+    names_to = "Indicador_Completitud",
+    values_to = "Conteo"
+  )
+
+# ------------------------------------------------------------------------------
+# 4. TABLA DETALLADA: AUDITORÍA DE DISCREPANCIAS POR INSTITUCIÓN (PRE VS POST)
+# ------------------------------------------------------------------------------
+
+# Extraer valores originales por institución (Base previa al consenso)
+orig_long <- bd_preparada %>%
+  filter(str_detect(grupo_paciente_id, "^GRP_")) %>%
+  select(grupo_paciente_id, institution, all_of(vars_presentes)) %>%
+  mutate(across(all_of(vars_presentes), as.character)) %>%
+  pivot_longer(
+    cols = all_of(vars_presentes),
+    names_to = "variable",
+    values_to = "valor_original"
+  )
+
+# Extraer valor final asignado tras el consenso de reglas
+final_long <- bd_homogeneizada %>%
+  filter(str_detect(grupo_paciente_id, "^GRP_")) %>%
+  select(grupo_paciente_id, all_of(vars_presentes)) %>%
+  distinct(grupo_paciente_id, .keep_all = TRUE) %>%
+  mutate(across(all_of(vars_presentes), as.character)) %>%
+  pivot_longer(
+    cols = all_of(vars_presentes),
+    names_to = "variable",
+    values_to = "valor_final_corregido"
+  )
+
+# Construir la tabla de auditoría filtrando los casos donde existía variabilidad original
+auditoria_discrepancias <- orig_long %>%
+  inner_join(final_long, by = c("grupo_paciente_id", "variable")) %>%
+  group_by(grupo_paciente_id, variable) %>%
+  filter(n_distinct(valor_original, na.rm = TRUE) > 1) %>%
+  ungroup() %>%
+  arrange(grupo_paciente_id, variable, institution) %>%
+  select(
+    grupo_paciente_id,
+    institution,
+    variable,
+    valor_original,
+    valor_final_corregido
+  )
+
+# ------------------------------------------------------------------------------
+# 5. DESPLIEGUE DE RESULTADOS EN CONSOLA
+# ------------------------------------------------------------------------------
+
+cat("\n======================================================================\n")
+cat("          INFORME DE AUDITORÍA Y CONTROL DE CALIDAD - STEP-T1D        \n")
+cat("======================================================================\n\n")
+
+cat("--- 1. INTEGRIDAD DE DIMENSIONES ---\n")
+print(audit_dimensiones)
+
+cat("\n--- 2. VERIFICACIÓN DE DISCREPANCIAS RESIDUALES EN GRUPOS DUPLICADOS ---\n")
+print(audit_discrepancias_grp)
+
+cat("\n--- 3. COMPLETITUD DE VARIABLES CLAVE ---\n")
+print(audit_completitud)
+
+cat("\n--- 4. RESUMEN DE DISCREPANCIAS RESUELTAS POR PACIENTE ---\n")
+cat("Total de grupos de duplicados auditados (GRP_):", n_distinct(orig_long$grupo_paciente_id), "\n")
+cat("Grupos con al menos 1 discrepancia resuelta:  ", n_distinct(auditoria_discrepancias$grupo_paciente_id), "\n")
+cat("Total de filas de discrepancias registradas:   ", nrow(auditoria_discrepancias), "\n")
+cat("======================================================================\n\n")
+
+# Alerta automática de cierre
+fallas_totales <- sum(audit_dimensiones$Estado == "FAILED") + 
+                  sum(audit_discrepancias_grp$Estado == "FAILED")
+
+if (fallas_totales == 0) {
+  message("[AUDITORÍA EXITOSA] La base bd_homogeneizada cumple el 100% de los criterios de calidad.")
+} else {
+  warning("[ATENCIÓN] Se detectaron incoherencias en la auditoría. Revisar las tablas anteriores.")
+}
+
+# Abrir la tabla detallada de auditoría en RStudio
+view(auditoria_discrepancias, title = "Discrepancias Resueltas (Pre vs Post)")
+```
+
+#### Paso 11: Identificación y eliminación de casos duplicados intra-institución (un solo caso por institución)
+
+```{r}
+library(tidyverse)
+
+# ------------------------------------------------------------------------------
+# 1. DETECCIÓN DE DUPLICADOS INTRA-INSTITUCIÓN (grupo_paciente_id + institution)
+# ------------------------------------------------------------------------------
+
+duplicados_intrainstitucion <- bd_homogeneizada %>%
+  group_by(grupo_paciente_id, institution) %>%
+  mutate(n_registros_inst = n()) %>%
+  ungroup() %>%
+  filter(n_registros_inst > 1)
+
+# ------------------------------------------------------------------------------
+# 2. RESUMEN EJECUTIVO (¿CUÁNTOS SON?)
+# ------------------------------------------------------------------------------
+
+resumen_intra <- duplicados_intrainstitucion %>%
+  summarise(
+    total_filas_afectadas = n(),
+    pacientes_unicos_afectados = n_distinct(grupo_paciente_id),
+    instituciones_involucradas = n_distinct(institution),
+    max_registros_por_paciente_inst = max(n_registros_inst)
+  )
+
+cat("=== RESUMEN DE REGISTROS DUPLICADOS INTRA-INSTITUCIÓN ===\n")
+print(resumen_intra)
+
+# ------------------------------------------------------------------------------
+# 3. DETALLE Y CARACTERIZACIÓN (¿QUIÉNES SON?)
+# ------------------------------------------------------------------------------
+
+caracterizacion_casos <- duplicados_intrainstitucion %>%
+  group_by(grupo_paciente_id, id_number, first_name, last_name, institution) %>%
+  summarise(
+    total_repeticiones = n(),
+    fechas_maximas_registradas = paste(unique(fecha_max_episode), collapse = " | "),
+    .groups = "drop"
+  ) %>%
+  arrange(desc(total_repeticiones))
+
+print("=== DETALLE DE PACIENTES CON MÚLTIPLES REGISTROS EN LA MISMA INSTITUCIÓN ===")
+print(caracterizacion_casos)
+```
+
+**Tener en cuenta estas fases y criterios antes de realizar el colapso de pacientes duplicados intra-institución:**
+
+**Fase 1:** Limpieza de variables de control
+
+Acción: Eliminar explícitamente las columnas transitorias, flags de calidad y métricas auxiliares que varían entre filas del mismo paciente para evitar la fragmentación o imprecisión durante el colapso.
+
+Variables a eliminar antes de colapsar: - Variables de calidad: todas las columnas terminadas en "*status"* - Variables auxiliares de identificación y texto: full_name_clean, nombre_clean, id_clean - Metadatos de duplicidad previa: dup_by_id, dup_by_name, is_duplicate, duplicate_match_type, es_duplicado - Métricas de conteo previa: total_registros_paciente, n_instituciones_distintas, - dup_intra_institucional - dup_inter_institucional.
+
+Variables de control que SE CONSERVAN: - grupo_paciente_id.
+
+**Fase 2:** Regla de mayor longitud de texto para variables de episodios (year_episode\_\*)
+
+Variables aplicables: - Todas las columnas dinamizadas que inician con 'year_episode\_' (ej. year_episode_hgm, year_episode_neurum, etc.)
+
+Criterio de decisión: 1. Comparación de registros intra-institución del mismo paciente: - Si los valores en las columnas year_episode\_\* son idénticos entre las filas repetición, se conserva el valor. - Si los valores varían (ej. un registro tiene una lista de fechas parcial y otro registro contiene la historia de episodios más completa), SE CONSERVA EL TEXTO DE MAYOR LONGITUD (nchar / n_character) que contiene la mayor cantidad de fechas unificadas. - En caso de empate en longitud entre cadenas distintas, se efectúa un unique() unificado.
+
+**Fase 3:** Colapso de variables clínicas y sociodemográficas (Reglas de R0 a R5 homogeneizadas)
+
+Variables aplicables: - R0: identity_document_type, id_number, first_name, last_name - R1: diagnostic_codes/0 a 9, hospital_diagnosis, insulin_therapy, insulin_types/0 a 12, insulin_pump, glucose_monitoring, glucometria, other_hypoglycemic, autoantibodies, ant_familiary_dm1, ant_familiary_dm2, ant_familiary_dm, ant_mother_gestacional, comp_renal, comp_eyes, comp_foot, amputation, hta, cvd, obesity, covid_19, dka_history, hypoglycemia, mental_health, other_autoimmune, death - R2: sex, country_birth, birth_department, municipality_birth, country_residence, department_residence, municipality_residence, another_municipality_res, address_res, neighborhood_residence, commune_residence, area_residence, healthcare_system, diagnostic_confirmation, diagnostic_residency, diagnostic_site, another_insulin - R3, R4, R5: birthdate_year, year_diagnosis, year_symptoms, year_clinical_debut, year_insulin, year_positive_ab_lab, birthdate_month, month_diagnosis, month_symptoms, month_clinical_debut, month_insulin, death_date
+
+Criterio de decisión: - Dado que estas variables provienen homogeneizadas por paciente desde los pasos 9 y 10, se realiza un colapso directo seleccionando el valor no nulo / primer valor (first / na.omit), garantizando integridad 100% idéntica entre registros.
+
+**Nota:** Se genera una base de datos llamada ***bd_paso11_intrainstitucional*** la cual contiene 4646 registros: 4743 registros de la base de datos bd_homogeneizada - (191 (filas duplicadas) - 93 (pacientes únicos de los duplicados intrainstitucionales)) = 4646 y 130 variables.
+
+Se eliminaron las siguietes variables de auditoria creadas en los códigos previos (18 variables): -ends_with("\_status"), -any_of(c( "full_name_clean", "dup_by_id", "dup_by_name", "is_duplicate", "duplicate_match_type", "total_registros_paciente", "n_instituciones_distintas", "nombre_clean", "id_clean", "es_duplicado"
+
+```{r}
+library(tidyverse)
+
+# ==============================================================================
+# PASO 11: COLAPSO Y DEDUPLICACIÓN INTRA-INSTITUCIÓN (VERSIÓN DEFINITIVA)
+# ==============================================================================
+
+# 1. Función auxiliar para elegir la cadena de mayor tamaño/completitud
+obtener_cadena_mayor_longitud <- function(x) {
+  x_validos <- x[!is.na(x) & x != "" & x != "Not Applicable" & x != "Missing"]
+  if (length(x_validos) == 0) return(NA_character_)
+  
+  # Ordenar por longitud de caracteres descendente y tomar la más larga
+  x_validos[which.max(nchar(x_validos))]
+}
+
+# 2. Ejecución del colapso intra-institucional
+bd_paso11_intrainstitucional <- bd_homogeneizada %>%
+  # A. Eliminar TODAS las variables de auditoría (_status) y auxiliares de control
+  select(
+    -ends_with("_status"),
+    -any_of(c(
+      "full_name_clean", "dup_by_id", "dup_by_name", "is_duplicate", 
+      "duplicate_match_type", "total_registros_paciente", 
+      "n_instituciones_distintas", "nombre_clean", "id_clean", 
+      "es_duplicado", "fecha_max_episode", "dup_intra_institucional", "dup_inter_institucional", "dup_by_id_name", "dup_by_id_dop", "dup_by_name_dob", "dup_exac_trio"
+    ))
+  ) %>%
+  # B. Agrupar por la entidad única del paciente y la institución específica
+  group_by(grupo_paciente_id, institution) %>%
+  # C. Aplicar reglas de colapso preservando las variables restantes
+  summarise(
+    # C1. Conservar variables de episodios eligiendo la de mayor longitud de texto
+    across(
+      starts_with("year_episode_"),
+      ~ obtener_cadena_mayor_longitud(.x)
+    ),
+    
+    # C2. Colapsar el resto de variables clínicas y demográficas homogeneizadas
+    across(
+      -starts_with("year_episode_"),
+      ~ first(na.omit(.x))
+    ),
+    .groups = "drop"
+  ) %>%
+  # D. Reordenar estratégicamente
+  relocate(grupo_paciente_id, institution, first_name, last_name, identity_document_type, id_number) %>%
+  relocate(starts_with("year_episode_"), .after = last_col())
+
+# ==============================================================================
+# AUDITORÍA MATEMÁTICA Y RECONCILIACIÓN DE FILAS (PRE VS POST COLAPSO)
+# ==============================================================================
+
+cat("======================================================================\n")
+cat("          AUDITORÍA DETALLADA DE RECONCILIACIÓN MATEMÁTICA            \n")
+cat("======================================================================\n\n")
+
+# A. Identificar todos los grupos intra-institución con repetición en la base original
+desglose_grupos_intra <- bd_homogeneizada %>%
+  group_by(grupo_paciente_id, institution) %>%
+  summarise(n_registros_grupo = n(), .groups = "drop") %>%
+  filter(n_registros_grupo > 1) %>%
+  mutate(filas_a_eliminar = n_registros_grupo - 1)
+
+# B. Tabla de frecuencia según el número de repeticiones por paciente-institución
+resumen_distribucion_repeticiones <- desglose_grupos_intra %>%
+  group_by(n_registros_grupo) %>%
+  summarise(
+    frecuencia_grupos = n(),
+    total_filas_originales = sum(n_registros_grupo),
+    filas_conservadas = n(), # Se conserva exactamente 1 por grupo
+    filas_eliminadas = sum(filas_a_eliminar),
+    .groups = "drop"
+  )
+
+print("--- 1. DESGLOSE DE REPETICIONES POR TIPO DE GRUPO ---")
+print(resumen_distribucion_repeticiones)
+
+# C. Cifras consolidadas para la verificación
+n_inicial           <- nrow(bd_homogeneizada)
+n_final             <- nrow(bd_paso11_intrainstitucional)
+filas_afectadas_tot <- sum(resumen_distribucion_repeticiones$total_filas_originales)
+grupos_afectados    <- sum(resumen_distribucion_repeticiones$frecuencia_grupos)
+total_eliminadas    <- sum(resumen_distribucion_repeticiones$filas_eliminadas)
+
+cat("\n--- 2. CONCILIACIÓN MATEMÁTICA EN CONSOLA ---\n")
+cat("1. Filas en base de datos inicial (bd_homogeneizada):       ", n_inicial, "\n")
+cat("2. Total de filas afectadas por duplicación intra:            ", filas_afectadas_tot, "\n")
+cat("3. Total de grupos únicos (paciente + institución):          ", grupos_afectados, "\n")
+cat("4. Filas colapsadas/eliminadas reales (Suma de n - 1):        ", total_eliminadas, "\n")
+cat("5. Filas esperadas en base final (", n_inicial, " - ", total_eliminadas, "):             ", n_inicial - total_eliminadas, "\n", sep = "")
+cat("6. Filas obtenidas reales en bd_paso11_intrainstitucional:   ", n_final, "\n")
+
+if ((n_inicial - total_eliminadas) == n_final) {
+  cat("\n[VERIFICACIÓN PASADA] La resta coincide exactamente con las ", n_final, " filas finales.\n", sep = "")
+} else {
+  cat("\n[ALERTA] Existe discrepancia en la conciliación matemática.\n")
+}
+
+# D. Verificación final de duplicados residuales
+duplicados_residuales <- bd_paso11_intrainstitucional %>%
+  group_by(grupo_paciente_id, institution) %>%
+  filter(n() > 1) %>%
+  nrow()
+
+cat("\nRegistros duplicados intra-institución restantes:", duplicados_residuales, "(Debe ser 0)\n")
+cat("======================================================================\n")
+```
+
+**Nota:** Los pacientes duplicados intra-institución que no tenía duplicados en otra instituciones, en realidad a partir de acá se considerarían pacientes únicos. Sin embargo, se conserva su ID de duplicado (GRP) en la variable grupo_paciente_id para no perder trazabilidad del registro.
+
+#### Paso 12: Consolidación de base de datos única (una fila por paciente)
+
+Se estructuró la base de datos de la siguiente manera y se almacenó como ***bd_paso12_unica***. Esta base de datos final contiene 2800 registros (conteo de pacientes únicos detectados en el paso 7 lo que significa que la armonización y colapso de filas funcionó adecuadamente) y 120 variables (se eliminan 3 variables de la base de datos anterior bd_paso11_intrainstitucional).
+
+Se transformó la base de datos de un formato con múltiples atenciones/registros por paciente a un dataset analítico final donde **cada paciente esté representado por exactamente una fila** ($1 \text{ paciente} = 1 \text{ fila}$), resolviendo los duplicados inter-institucionales y preservando toda la información clínica relevante.
+
+1.  **Eliminación de Variables Obsoletas:** Se descartaron las columnas de control que perdían sentido tras la consolidación:
+2.  `institution`: Reemplazada por las variables dicotómicas de pertenencia institucional (`inst_*`).
+3.  **Auditoria:**
+
+-   **Confirmación de Unicidad:** Se verificó que el número de registros en la base consolidada coincida al 100% con el número de pacientes únicos identificados en la cohorte (`duplicados_residuales_finales = 0`).
+
+-   **Preservación del Historial Multicéntrico:** Se garantizó que la trayectoria del paciente por múltiples instituciones (ej., *Noel* + *San Vicente*) quedara registrada simultáneamente con `"Yes"` en sus respectivas columnas de pertenencia (`inst_*`) y metadatos (`meta_*`).
+
+-   **Criterios y Reglas de Colapso por Tipo de Variable:**
+
+Para colapsar la información de múltiples filas a una sola sin perder datos valiosos, se aplicaron tres funciones/reglas según la naturaleza de cada campo:
+
+| Tipo de Variable | Variables Incluidas | Regla de Colapso Aplicada |
+|----|----|----|
+| **Identificadores Demográficos** | `first_name`, `last_name`, `identity_document_type`, `id_number` | **Cadena de mayor longitud/completitud:** Se seleccionó la versión más completa y sin omisiones entre las filas del paciente. Estas variables ya estaban homogeneizadas en los pasos previos. |
+| **Pertenencia, Metadatos y Variables Clínicas Binarias** | `inst_*`, `meta_*`, Diagnósticos, `insulin_*`, Complicaciones, Antecedentes (`ant_*`), `researcher_name_*` | **Prevalencia Positiva (`Yes` \> `No`):** Si en al menos una de las atenciones/instituciones el paciente registró `"Yes"`, la fila consolidada mantuvo `"Yes"`. Solo se asignó `"No"` si todas las filas registraban `"No"`. |
+| **Fechas, Episodios y Variables Homogeneizadas** | `year_episode_*`, `year_*`, `month_*`, variables categóricas previamente homogeneizadas | **Primer Valor Válido:** Se rescató el valor válido no nulo (`first(na.omit(.x))`). |
+
+```{r}
+library(tidyverse)
+
+# ==============================================================================
+# PASO 12: CONSOLIDACIÓN INTER-INSTITUCIONAL Y MATRIZ BINARIA FINAL (1 / 0)
+# ==============================================================================
+
+# 1. Función para colapso binario con predominio de "Yes"
+colapsar_yes_no <- function(x) {
+  x_validos <- x[!is.na(x) & x != "" & x != "Not Applicable" & x != "Missing"]
+  if ("Yes" %in% x_validos) {
+    "Yes"
+  } else if ("No" %in% x_validos) {
+    "No"
+  } else if (length(x_validos) > 0) {
+    x_validos[1]
+  } else {
+    "Not Applicable"
+  }
+}
+
+# 2. Función para seleccionar el texto más completo
+obtener_cadena_mayor_longitud <- function(x) {
+  x_validos <- x[!is.na(x) & x != "" & x != "Not Applicable" & x != "Missing"]
+  if (length(x_validos) == 0) return(NA_character_)
+  x_validos[which.max(nchar(x_validos))]
+}
+
+# 3. Vector de variables sujetas a la regla de prevalencia positiva ("Yes" > "No")
+vars_yes_no_patron <- c(
+  "hospital_diagnosis", "insulin_therapy", "insulin_pump", 
+  "glucose_monitoring", "glucometria", "other_hypoglycemic",
+  "autoantibodies", "comp_renal", "comp_eyes", "comp_foot", 
+  "amputation", "hta", "cvd", "obesity", "covid_19", "dka_history", 
+  "hypoglycemia", "mental_health", "other_autoimmune", "death"
+)
+
+# 4. Ejecución del colapso definitivo por paciente único
+bd_paso12_unica <- bd_paso11_intrainstitucional %>%
+  # A. Eliminar variables obsoletas de control y banderas dup_*
+  select(
+    -any_of(c("institution")),
+    -starts_with("dup_")
+  ) %>%
+  
+  # B. Agrupar por la clave del paciente único
+  group_by(grupo_paciente_id) %>%
+  
+  # C. Colapsar todas las variables según sus reglas específicas
+  summarise(
+    # C1. Identificadores principales
+    across(
+      any_of(c("first_name", "last_name", "identity_document_type", "id_number")),
+      ~ obtener_cadena_mayor_longitud(.x)
+    ),
+    
+    # C2. Variables binarias de instituciones, meta-fuentes y condiciones clínicas
+    across(
+      c(
+        starts_with("inst_"),
+        starts_with("meta_"),
+        starts_with("diagnostic_codes/"),
+        starts_with("insulin_types/"),
+        starts_with("ant_"),
+        starts_with("researcher_name_"),
+        any_of(vars_yes_no_patron)
+      ),
+      ~ colapsar_yes_no(.x)
+    ),
+    
+    # C3. Resto de variables homogeneizadas (Fechas, episodios y campos de texto)
+    across(
+      -c(
+        any_of(c("first_name", "last_name", "identity_document_type", "id_number")),
+        starts_with("inst_"),
+        starts_with("meta_"),
+        starts_with("diagnostic_codes/"),
+        starts_with("insulin_types/"),
+        starts_with("ant_"),
+        starts_with("researcher_name_"),
+        any_of(vars_yes_no_patron)
+      ),
+      ~ first(na.omit(.x))
+    ),
+    .groups = "drop"
+  ) %>%
+  
+  # D. CONVERSIÓN A MATRIZ BINARIA NUMÉRICA (1 / 0)
+  mutate(
+    across(
+      c(starts_with("inst_"), starts_with("meta_")),
+      ~ if_else(.x == "Yes", 1, 0)
+    )
+  ) %>%
+  
+  # E. CÁLCULO DE TOTALES DE CAPTURA
+  mutate(
+    total_metafuentes_captura = rowSums(pick(starts_with("meta_"))),
+    total_fuentes_captura     = rowSums(pick(starts_with("inst_")))
+  ) %>%
+  
+  # F. REORDENAMIENTO ESTRATÉGICO
+  relocate(grupo_paciente_id, first_name, last_name, identity_document_type, id_number) %>%
+  relocate(starts_with("meta_"), .after = id_number) %>%
+  relocate(starts_with("inst_"), .after = starts_with("meta_")) %>%
+  relocate(total_metafuentes_captura, total_fuentes_captura, .after = starts_with("inst_")) %>%
+  relocate(any_of("death"), .before = any_of("death_date"))
+
+# ==============================================================================
+# AUDITORÍA Y CONTROL DE CALIDAD POST-CONSOLIDACIÓN
+# ==============================================================================
+
+cat("======================================================================\n")
+cat("          AUDITORÍA PASO 12: CONSOLIDACIÓN DE BASE DE DATOS ÚNICA      \n")
+cat("======================================================================\n\n")
+
+cat("1. Registros en base previa (bd_paso11_intrainstitucional):", nrow(bd_paso11_intrainstitucional), "\n")
+cat("2. Total de pacientes únicos en base final (filas):         ", nrow(bd_paso12_unica), "\n")
+cat("3. Reducción por enlazamiento inter-institucional:          ", nrow(bd_paso11_intrainstitucional) - nrow(bd_paso12_unica), "filas\n")
+cat("4. Total de variables en la base consolidada:               ", ncol(bd_paso12_unica), "\n")
+cat("5. Comprobación de eliminación de variables dup_*:          ", ifelse(any(str_starts(colnames(bd_paso12_unica), "dup_")), "FAILED", "PASSED"), "\n\n")
+
+# Verificación de unicidad estricta (Debe dar 0)
+duplicados_residuales_finales <- bd_paso12_unica %>%
+  group_by(grupo_paciente_id) %>%
+  filter(n() > 1) %>%
+  nrow()
+
+cat("Comprobación de unicidad de paciente (Duplicados residuales):", duplicados_residuales_finales, "(Debe ser 0)\n")
+cat("======================================================================\n")
+
+# Abrir el visor interactivo de RStudio con la matriz binaria final
+view(bd_paso12_unica)
+```
+
+#### Paso 13: Completar los valores NA de algunas variables con datos de variables proxi
+
+El comando realiza una imputación lógica de datos faltantes en las variables de residencia (`country_residence`, `department_residence`, `municipality_residence`) y diagnóstico (`year_diagnosis`) de la base `bd_paso12_unica` utilizando sus correspondientes variables *proxy* (lugar de nacimiento y el año de registro clínico más antiguo disponible entre síntomas, debut, insulina o consulta). Además, crea un nuevo conjunto de datos (`bd_paso13_imputada`), genera una tabla detallada de trazabilidad (`df_trazabilidad_imputacion`) para auditar los cambios individuales por paciente y despliega en consola un reporte de calidad que cuantifica los datos recuperados y los valores faltantes finales en cada variable. Además se crea la variable age_diagnosis, age, y fecha max de atención.
+
+```{r}
+library(tidyverse)
+
+# ==============================================================================
+# PASO 13: IMPUTACIÓN, EDAD AL CORTE (DIC 2025), FECHA MÁXIMA Y EDAD DIAGNÓSTICO
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# 1. FUNCIÓN AUXILIAR PARA EXTRAER FECHA MÁXIMA DE EPISODIOS EN CADENAS
+# ------------------------------------------------------------------------------
+obtener_fecha_maxima_episodes <- function(ep_texto) {
+  if (is.na(ep_texto) || ep_texto == "" || ep_texto %in% c("Missing", "Not Applicable")) {
+    return(as.Date(NA))
+  }
+  
+  # 1. Extraer fechas completas formato mm/aaaa (ej. 05/2021)
+  fechas_mmaaaa <- unlist(str_extract_all(ep_texto, "\\b\\d{2}/\\d{4}\\b"))
+  
+  # 2. Extraer años de 4 dígitos aislados (ej. 2019)
+  fechas_aaaa <- unlist(str_extract_all(ep_texto, "\\b(19|20)\\d{2}\\b"))
+  
+  if (length(fechas_mmaaaa) > 0) {
+    anios_en_mmaaaa <- str_extract(fechas_mmaaaa, "\\d{4}")
+    fechas_aaaa <- fechas_aaaa[!fechas_aaaa %in% anios_en_mmaaaa]
+  }
+  fechas_aaaa_format <- paste0("01/", fechas_aaaa)
+  
+  # Consolidar todo en formato dd/mm/yyyy (asumiendo día 1 para cada mes/año)
+  todas_fechas_str <- c(fechas_mmaaaa, fechas_aaaa_format)
+  todas_fechas_str <- todas_fechas_str[todas_fechas_str != "01/"]
+  
+  if (length(todas_fechas_str) == 0) {
+    return(as.Date(NA))
+  } else {
+    fechas_parsed <- suppressWarnings(as.Date(paste0("01/", todas_fechas_str), format = "%d/%m/%Y"))
+    fechas_validas <- fechas_parsed[!is.na(fechas_parsed)]
+    if (length(fechas_validas) == 0) as.Date(NA) else max(fechas_validas)
+  }
+}
+
+# MAPEO DE MESES A NÚMERO
+orden_meses_num <- c(
+  "january"=1, "february"=2, "march"=3, "april"=4, "may"=5, "june"=6,
+  "july"=7, "august"=8, "september"=9, "october"=10, "november"=11, "december"=12,
+  "enero"=1, "febrero"=2, "marzo"=3, "abril"=4, "mayo"=5, "junio"=6,
+  "julio"=7, "agosto"=8, "septiembre"=9, "octubre"=10, "noviembre"=11, "diciembre"=12
+)
+
+# ------------------------------------------------------------------------------
+# 2. EJECUCIÓN DE CÁLCULOS E IMPUTACIONES
+# ------------------------------------------------------------------------------
+
+bd_paso13_imputada <- bd_paso12_unica %>%
+  # A. Convertir a numérico temporalmente para operar
+  mutate(
+    num_year_symptoms       = suppressWarnings(as.numeric(year_symptoms)),
+    num_year_clinical_debut = suppressWarnings(as.numeric(year_clinical_debut)),
+    num_year_insulin        = suppressWarnings(as.numeric(year_insulin)),
+    num_year_consultation   = suppressWarnings(as.numeric(year_consultation)),
+    num_year_diagnosis      = suppressWarnings(as.numeric(year_diagnosis)),
+    num_birthdate_year     = suppressWarnings(as.numeric(birthdate_year))
+  ) %>%
+  
+  # B. Calcular proxy_year_min y fecha_max_episode por fila
+  rowwise() %>%
+  mutate(
+    # Proxy de año mínimo
+    proxy_year_min = {
+      vals <- c(num_year_symptoms, num_year_clinical_debut, num_year_insulin, num_year_consultation)
+      vals_validos <- vals[!is.na(vals)]
+      if (length(vals_validos) > 0) min(vals_validos) else NA_real_
+    },
+    
+    # NUEVA VARIABLE: fecha_max_episode
+    fecha_max_episode = {
+      ep_cols <- c_across(starts_with("year_episode_"))
+      ep_texto <- paste(ep_cols[!is.na(ep_cols) & !ep_cols %in% c("Missing", "Not Applicable", "")], collapse = ", ")
+      obtener_fecha_maxima_episodes(ep_texto)
+    }
+  ) %>%
+  ungroup() %>%
+  
+  # C. Imputaciones y cálculo de variables de edad
+  mutate(
+    cambio_country = is.na(country_residence) & !is.na(country_birth),
+    cambio_dept    = is.na(department_residence) & !is.na(birth_department),
+    cambio_mun     = is.na(municipality_residence) & !is.na(municipality_birth),
+    cambio_year    = is.na(num_year_diagnosis) & !is.na(proxy_year_min),
+    
+    # Imputaciones definitivas
+    country_residence      = coalesce(country_residence, country_birth),
+    department_residence   = coalesce(department_residence, birth_department),
+    municipality_residence = coalesce(municipality_residence, municipality_birth),
+    
+    num_year_diagnosis_imp = coalesce(num_year_diagnosis, proxy_year_min),
+    year_diagnosis         = as.character(num_year_diagnosis_imp),
+    
+    # age_diagnosis: Edad al diagnóstico
+    age_diagnosis = num_year_diagnosis_imp - num_birthdate_year,
+    
+    # NUEVA VARIABLE: edad (A la fecha de corte Diciembre 2025)
+    num_birthdate_month = case_when(
+      !is.na(suppressWarnings(as.numeric(birthdate_month))) ~ suppressWarnings(as.numeric(birthdate_month)),
+      str_to_lower(birthdate_month) %in% names(orden_meses_num) ~ orden_meses_num[str_to_lower(birthdate_month)],
+      TRUE ~ 7 # Imputación neutra a mitad de año (julio) si el mes es faltante
+    ),
+    
+    fecha_nacimiento = suppressWarnings(as.Date(paste(num_birthdate_year, sprintf("%02d", num_birthdate_month), "01", sep = "-"))),
+    fecha_corte      = as.Date("2025-12-31"),
+    
+    # Cálculo exacto de edad en años cumplidos
+    edad = if_else(
+      !is.na(fecha_nacimiento),
+      as.numeric(interval(fecha_nacimiento, fecha_corte) / years(1)) %>% floor(),
+      NA_real_
+    )
+  )
+
+# ------------------------------------------------------------------------------
+# 3. BASE DE DATOS DE TRAZABILIDAD CON LISTADO ROBUSTO DE INSTITUCIONES
+# ------------------------------------------------------------------------------
+
+cols_inst <- grep("^inst_", names(bd_paso13_imputada), value = TRUE)
+
+df_trazabilidad_imputacion <- bd_paso13_imputada %>%
+  filter(cambio_country | cambio_dept | cambio_mun | cambio_year) %>%
+  rowwise() %>%
+  mutate(
+    instituciones_captura = {
+      valores_fila <- c_across(all_of(cols_inst))
+      inst_detectadas <- cols_inst[valores_fila == 1]
+      
+      nombres_limpios <- inst_detectadas %>%
+        str_remove("^inst_") %>%
+        str_replace_all("_", " ") %>%
+        str_to_title()
+      
+      if (length(nombres_limpios) > 0) paste(nombres_limpios, collapse = " | ") else "Sin registro institucional"
+    }
+  ) %>%
+  ungroup() %>%
+  mutate(
+    criterio_country = if_else(cambio_country, "Imputado desde country_birth", "Sin cambios / Original"),
+    criterio_dept    = if_else(cambio_dept, "Imputado desde birth_department", "Sin cambios / Original"),
+    criterio_mun     = if_else(cambio_mun, "Imputado desde municipality_birth", "Sin cambios / Original"),
+    criterio_year    = if_else(cambio_year, "Imputado desde el proxy más antiguo disponible", "Sin cambios / Original")
+  ) %>%
+  select(
+    grupo_paciente_id,
+    first_name, last_name, id_number,
+    instituciones_captura, total_fuentes_captura,
+    country_residence, criterio_country, country_birth,
+    department_residence, criterio_dept, birth_department,
+    municipality_residence, criterio_mun, municipality_birth,
+    year_diagnosis, criterio_year, proxy_year_min, year_symptoms, year_clinical_debut, year_insulin, year_consultation,
+    birthdate_year, birthdate_month, age_diagnosis, edad
+  )
+
+# ------------------------------------------------------------------------------
+# 4. LIMPIEZA DE COLUMNAS TEMPORALES Y REORDENAMIENTO
+# ------------------------------------------------------------------------------
+
+bd_paso13_imputada <- bd_paso13_imputada %>%
+  select(
+    -proxy_year_min, 
+    -starts_with("cambio_"), 
+    -starts_with("num_"),
+    -fecha_nacimiento,
+    -fecha_corte
+  ) %>%
+  # Ubicación estratégica de las variables calculadas
+  relocate(edad, .after = birthdate_month) %>%
+  relocate(age_diagnosis, .after = year_diagnosis) %>%
+  relocate(fecha_max_episode, .after = starts_with("year_episode_"))
+
+# ------------------------------------------------------------------------------
+# 5. AUDITORÍA DE CALIDAD Y REPORTE EN CONSOLA
+# ------------------------------------------------------------------------------
+
+generar_auditoria <- function(df_old, df_new, var_name) {
+  na_old <- sum(is.na(df_old[[var_name]]) | df_old[[var_name]] %in% c("Missing", "Not Applicable", ""))
+  na_new <- sum(is.na(df_new[[var_name]]) | df_new[[var_name]] %in% c("Missing", "Not Applicable", ""))
+  recuperados <- na_old - na_new
+  
+  cat(sprintf("- %s:\n", var_name))
+  cat(sprintf("  * NA / Faltantes originales: %d\n", na_old))
+  cat(sprintf("  * Datos recuperados (imputados): %d\n", recuperados))
+  cat(sprintf("  * NA / Faltantes finales: %d\n\n", na_new))
+}
+
+cat("======================================================================\n")
+cat("          AUDITORÍA DE IMPUTACIÓN Y CALIDAD (PASO 13)                 \n")
+cat("======================================================================\n\n")
+
+generar_auditoria(bd_paso12_unica, bd_paso13_imputada, "country_residence")
+generar_auditoria(bd_paso12_unica, bd_paso13_imputada, "department_residence")
+generar_auditoria(bd_paso12_unica, bd_paso13_imputada, "municipality_residence")
+generar_auditoria(bd_paso12_unica, bd_paso13_imputada, "year_diagnosis")
+
+cat("--- RESUMEN DE NUEVAS VARIABLES CALCULADAS ---\n")
+cat("Pacientes con 'edad' a dic 2025 calculada:            ", sum(!is.na(bd_paso13_imputada$edad)), "\n")
+cat("Rango de edad al corte (2025):                          [", min(bd_paso13_imputada$edad, na.rm = TRUE), " - ", max(bd_paso13_imputada$edad, na.rm = TRUE), "] años\n\n", sep = "")
+
+cat("Pacientes con 'age_diagnosis' calculada:                ", sum(!is.na(bd_paso13_imputada$age_diagnosis)), "\n")
+cat("Rango de edad al diagnóstico:                           [", min(bd_paso13_imputada$age_diagnosis, na.rm = TRUE), " - ", max(bd_paso13_imputada$age_diagnosis, na.rm = TRUE), "] años\n\n", sep = "")
+
+cat("Pacientes con 'fecha_max_episode' extraída:            ", sum(!is.na(bd_paso13_imputada$fecha_max_episode)), "\n")
+cat("======================================================================\n")
+
+# Abrir la tabla de trazabilidad en RStudio
+View(df_trazabilidad_imputacion, title = "Trazabilidad de Imputaciones (Paso 13)")
+```
+
+```{r}
+write_csv(
+  x = bd_paso13_imputada,
+  file = "bd_paso13_imputada.csv",
+  na = "" # Exporta los valores nulos como celdas vacías limpias
+)
+```

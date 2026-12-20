@@ -24,6 +24,12 @@ Per-column pipeline (executed in this order):
     10. Pattern check       — flag strings failing rule.pattern regex
     11. Dedup shadow cols   — generate <label>_key for deduplication
     12. Column rename       — rename raw header to rule.label in output
+
+Post-validation (cross-column) pipeline:
+    13. Conditional imputation — global pd.NA / Missing normalization + cascading
+        Missing vs. "Not Applicable" skip-logic rules + optional cleanup
+    14. Cross-column checks    — chronology, skip-logic violations, name overlap (read-only audit)
+    15. Quality reports        — per-variable quality_report.csv + global quality_summary.csv
 """
 
 from __future__ import annotations
@@ -37,7 +43,17 @@ import yaml
 from rapidfuzz import fuzz, process
 
 from .audit import AuditLog, Reason
-from .rules import GlobalConfig, ValidationSchema, VariableRule, OutputConfig
+from .cross_checks import run_cross_column_checks
+from .imputation import apply_conditional_imputation
+from .quality import build_quality_report, build_quality_summary
+from .rules import (
+    ConditionalImputationConfig,
+    CrossColumnChecksConfig,
+    GlobalConfig,
+    OutputConfig,
+    ValidationSchema,
+    VariableRule,
+)
 from .transformations import TRANSFORMATIONS, apply_map_values
 
 # Project root = two levels above this file
@@ -77,6 +93,11 @@ class DataValidator:
         self.schema  = self._load_schema(schema_path)
         self.audit   = AuditLog()
         self.cleaned = self.df.copy()
+        self.imputation_summary = pd.DataFrame(
+            columns=["column", "valid", "missing", "not_applicable", "empty"]
+        )
+        self.quality_report  = pd.DataFrame()
+        self.quality_summary = pd.DataFrame()
 
     # =========================================================================
     # Schema loading
@@ -88,6 +109,20 @@ class DataValidator:
 
         global_cfg = GlobalConfig(**raw.get("global", {}))
         output_cfg = OutputConfig(**raw.get("output", {}))
+
+        cond_raw = raw.get("conditional_imputation")
+        cond_cfg = (
+            ConditionalImputationConfig(**cond_raw)
+            if isinstance(cond_raw, dict)
+            else None
+        )
+
+        cross_raw = raw.get("cross_column_checks")
+        cross_cfg = (
+            CrossColumnChecksConfig(**cross_raw)
+            if isinstance(cross_raw, dict)
+            else None
+        )
 
         variables: dict[str, VariableRule] = {}
         errors = 0
@@ -104,7 +139,13 @@ class DataValidator:
         if errors:
             print(f"\n  {errors} schema variable(s) failed to parse — fix before running.\n")
 
-        return ValidationSchema(global_config=global_cfg, variables=variables, output=output_cfg)
+        return ValidationSchema(
+            global_config=global_cfg,
+            variables=variables,
+            output=output_cfg,
+            conditional_imputation=cond_cfg,
+            cross_column_checks=cross_cfg,
+        )
 
     # =========================================================================
     # Step 1 — Global preprocessor
@@ -293,8 +334,14 @@ class DataValidator:
         if not rule.special_null_values:
             return series
 
-        label         = rule.label or col
-        sentinel_mask = series.isin(rule.special_null_values)
+        label = rule.label or col
+        if pd.api.types.is_datetime64_any_dtype(series):
+            sentinel_ts   = pd.to_datetime(rule.special_null_values, errors="coerce").dropna()
+            sentinel_mask = series.isin(sentinel_ts)
+            null_val      = pd.NaT
+        else:
+            sentinel_mask = series.isin(rule.special_null_values)
+            null_val      = pd.NA
 
         for idx, val in series[sentinel_mask].items():
             self.audit.log(
@@ -303,7 +350,7 @@ class DataValidator:
                 reason=Reason.SENTINEL_TO_NULL,
             )
 
-        return series.where(~sentinel_mask, other=pd.NA)
+        return series.where(~sentinel_mask, other=null_val)
 
     # =========================================================================
     # Steps 6–10 — Validation checks (read-only, only log — don't mutate)
@@ -483,6 +530,95 @@ class DataValidator:
         self._generate_dedup_key(target_col, rule)
 
     # =========================================================================
+    # Step 13 — Cross-column cascading conditional imputation
+    # =========================================================================
+
+    def _apply_conditional_imputation(self) -> None:
+        """
+        Run the schema's conditional_imputation cascade across all validated
+        columns after per-column cleaning, validation, and renaming have finished.
+        """
+        cond_cfg = self.schema.conditional_imputation
+        if not cond_cfg or not cond_cfg.enabled:
+            return
+
+        validated_cols = [
+            (rule.label or col)
+            for col, rule in self.schema.variables.items()
+            if (rule.label or col) in self.cleaned.columns
+        ]
+
+        self.cleaned, self.imputation_summary = apply_conditional_imputation(
+            df=self.cleaned,
+            config=cond_cfg,
+            columns=validated_cols,
+            variable_rules=self.schema.variables,
+        )
+
+        total_missing = int(self.imputation_summary["missing"].sum()) if not self.imputation_summary.empty else 0
+        total_na      = int(self.imputation_summary["not_applicable"].sum()) if not self.imputation_summary.empty else 0
+        missing_tag   = f"'{cond_cfg.missing_label}'" if cond_cfg.missing_label is not None else "pd.NA"
+        print(
+            f"  ✓ Conditional imputation complete "
+            f"({total_missing} {missing_tag}, "
+            f"{total_na} '{cond_cfg.not_applicable_label}')"
+        )
+
+    # =========================================================================
+    # Step 14 — Cross-column coherence checks (read-only audit)
+    # =========================================================================
+
+    def _apply_cross_column_checks(self) -> None:
+        """
+        Run read-only cross-column consistency checks (chronology, skip-logic
+        violations, name/surname overlap) and log findings to self.audit.
+        """
+        cross_cfg = self.schema.cross_column_checks
+        if not cross_cfg or not cross_cfg.enabled:
+            return
+
+        n_logged = run_cross_column_checks(
+            df=self.cleaned,
+            config=cross_cfg,
+            audit=self.audit,
+            conditional_config=self.schema.conditional_imputation,
+        )
+        print(f"  ✓ Cross-column coherence checks complete ({n_logged} event(s) flagged)")
+
+    # =========================================================================
+    # Step 15 — Quality reports (per-variable + global metrics)
+    # =========================================================================
+
+    def _get_report_columns(self) -> list[str]:
+        """Return output columns in exact schema order for quality reporting."""
+        keep = self.schema.output.keep_columns
+        if keep:
+            return [c for c in keep if c in self.cleaned.columns]
+        return [
+            (rule.label or col)
+            for col, rule in self.schema.variables.items()
+            if (rule.label or col) in self.cleaned.columns
+        ]
+
+    def _compute_quality_reports(self) -> None:
+        """Build quality_report (Paso 4) and quality_summary (Pasos 2 & 6)."""
+        report_cols = self._get_report_columns()
+        self.quality_report = build_quality_report(
+            df=self.cleaned,
+            columns=report_cols,
+            schema=self.schema,
+            audit=self.audit,
+        )
+        self.quality_summary = build_quality_summary(
+            df=self.cleaned,
+            columns=report_cols,
+            schema=self.schema,
+            quality_report=self.quality_report,
+            audit=self.audit,
+        )
+        print(f"  ✓ Quality reports built ({len(self.quality_report)} variable(s))")
+
+    # =========================================================================
     # Public API
     # =========================================================================
 
@@ -513,6 +649,15 @@ class DataValidator:
                 )
 
         print(f"  ✓ {processed} column(s) validated")
+
+        # Step 13: cross-column cascading conditional imputation
+        self._apply_conditional_imputation()
+
+        # Step 14: read-only cross-column coherence checks
+        self._apply_cross_column_checks()
+
+        # Step 15: per-variable quality report + global structural metrics
+        self._compute_quality_reports()
 
         if missing_cols:
             print(f"\n  ⚠ {len(missing_cols)} schema column(s) not found in data:")
@@ -608,36 +753,93 @@ class DataValidator:
     
     def save(
         self,
-        output_path: Optional[str] = None,
-        audit_path: Optional[str] = None,
+        output_path:          Optional[str] = None,
+        audit_path:           Optional[str] = None,
+        quality_report_path:  Optional[str] = None,
+        quality_summary_path: Optional[str] = None,
     ) -> "DataValidator":
-        """Save the cleaned dataset and audit log as CSV files."""
+        """Save the cleaned dataset, audit log, quality report, and quality summary as CSV files."""
         output_path = output_path or str(DEFAULT_OUTPUT_DIR / "cleaned_db.csv")
-        audit_path = audit_path or str(DEFAULT_OUTPUT_DIR / "audit_log.csv")
+        out_dir = Path(output_path).parent
+        audit_path           = audit_path           or str(out_dir / "audit_log.csv")
+        quality_report_path  = quality_report_path  or str(out_dir / "quality_report.csv")
+        quality_summary_path = quality_summary_path or str(out_dir / "quality_summary.csv")
 
-        Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+        out_dir.mkdir(parents=True, exist_ok=True)
         Path(audit_path).parent.mkdir(parents=True, exist_ok=True)
+        Path(quality_report_path).parent.mkdir(parents=True, exist_ok=True)
+        Path(quality_summary_path).parent.mkdir(parents=True, exist_ok=True)
 
         # filter just the variables of interest
-        self._apply_output_filter() 
-        
-        # Ensure integer-like strings (e.g. "2018") are saved cleanly as text without .0
-        #export_df = self.cleaned.copy()
-        #for col, rule in self.schema.variables.items():
-        #    target_col = rule.label if rule.label else col
-        #    if target_col in export_df.columns and rule.dtype == "string":
-        #        # Format numbers safely as integers without decimals
-        #        export_df[target_col] = export_df[target_col].apply(
-        #            lambda x: str(int(float(x))) if pd.notna(x) and str(x).replace('.0','').isdigit() else x
-        #        )
+        self._apply_output_filter()
 
-        #export_df.to_csv(output_path, index=False, encoding="utf-8")
         self.cleaned.to_csv(output_path, index=False, encoding="utf-8")
         self.audit.save(audit_path)
 
-        print(f" Cleaned data saved -> {output_path}")
-        print(f" Cleaned shape: {self.cleaned.shape}")
+        if not self.quality_report.empty:
+            self.quality_report.to_csv(quality_report_path, index=False, encoding="utf-8")
+            print(f"  Quality report saved  → {quality_report_path}")
+        if not self.quality_summary.empty:
+            self.quality_summary.to_csv(quality_summary_path, index=False, encoding="utf-8")
+            print(f"  Quality summary saved → {quality_summary_path}")
+
+        print(f"  Cleaned data saved    → {output_path}")
+        print(f"  Cleaned shape:          {self.cleaned.shape}")
         return self
+
+    def report_quality(self) -> "DataValidator":
+        """Print global structural/completeness metrics (Pasos 2 & 6) to stdout."""
+        df = self.quality_summary
+        width = 72
+        print(f"\n{'='*width}")
+        print("  DATA QUALITY SUMMARY (GLOBAL METRICS)")
+        print(f"{'='*width}")
+        if df.empty:
+            print("  No quality metrics computed yet — run .validate() first.")
+        else:
+            print(f"  {'Metric':<32} {'Value':>12}  {'Unit':<6}")
+            print(f"  {'-'*32} {'-'*12}  {'-'*6}")
+            for _, row in df.iterrows():
+                val_str = f"{row['value']:.2f}" if row["unit"] == "%" else f"{int(row['value']):,}"
+                print(f"  {row['metric']:<32} {val_str:>12}  {row['unit']:<6}")
+        print(f"{'='*width}\n")
+        return self
+
+    def get_quality_report(self) -> pd.DataFrame:
+        """Return the per-variable quality report (Paso 4) as a DataFrame."""
+        return self.quality_report.copy()
+
+    def get_quality_summary(self) -> pd.DataFrame:
+        """Return the global quality metrics summary (Pasos 2 & 6) as a DataFrame."""
+        return self.quality_summary.copy()
+
+    def report_imputation(self) -> "DataValidator":
+        """Print a per-column breakdown of Valid / Missing / Not Applicable / Empty counts."""
+        df = self.imputation_summary
+        width = 74
+        print(f"\n{'='*width}")
+        print("  CONDITIONAL IMPUTATION SUMMARY")
+        print(f"{'='*width}")
+        if df.empty:
+            print("  No conditional imputation applied or no missing/inapplicable values.")
+        else:
+            print(
+                f"  {'Column':<28} {'Valid':>8} {'Missing':>9} "
+                f"{'Not App.':>10} {'Empty':>8}"
+            )
+            print(f"  {'-'*28} {'-'*8} {'-'*9} {'-'*10} {'-'*8}")
+            for _, row in df.iterrows():
+                print(
+                    f"  {row['column']:<28} {int(row['valid']):>8} "
+                    f"{int(row['missing']):>9} {int(row['not_applicable']):>10} "
+                    f"{int(row['empty']):>8}"
+                )
+        print(f"{'='*width}\n")
+        return self
+
+    def get_imputation_summary(self) -> pd.DataFrame:
+        """Return the conditional imputation summary as a DataFrame."""
+        return self.imputation_summary.copy()
 
     def get_cleaned(self) -> pd.DataFrame:
         """Return the cleaned DataFrame (copy)."""

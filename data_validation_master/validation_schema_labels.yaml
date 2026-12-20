@@ -2261,10 +2261,11 @@ variables:
 
   Fecha de fallecimiento:
     label: "death_date"
-    note: "Date of death. Raw format YYYY-MM-DD."
+    note: "Date of death. Raw format YYYY-MM-DD. 1800-01-01 = unknown."
     dtype: date
     nullable: true
     raw_format: "%Y-%m-%d"
+    special_null_values: ["1800-01-01"]
     transformations:
       - trim
       - to_date
@@ -2282,7 +2283,7 @@ variables:
     special_null_values: ["NaN", "nan", "None", "", "null"]
     transformations:
       - trim
-      - collapse_spaces
+      - standardize_episode_dates
     # Regex explanation:
     # ^(\d{2}/\d{4}       --> Starts with a valid MM/YYYY
     # (\s*,\s*\d{2}/\d{4})* --> Followed by zero or more ", MM/YYYY" pairs
@@ -2299,7 +2300,7 @@ variables:
     special_null_values: ["NaN", "nan", "None", "", "null"]
     transformations:
       - trim
-      - collapse_spaces
+      - standardize_episode_dates
     # Regex explanation:
     # ^(\d{2}/\d{4}       --> Starts with a valid MM/YYYY
     # (\s*,\s*\d{2}/\d{4})* --> Followed by zero or more ", MM/YYYY" pairs
@@ -2358,3 +2359,199 @@ variables:
         - smart_title_case
         - empty_to_null
       invalid_action: flag
+
+
+
+# =============================================================================
+# CONDITIONAL IMPUTATION — cascading pd.NA (Missing) vs. Not Applicable rules
+# Runs AFTER all per-column cleaning/validation checks and column renaming.
+# Evaluated strictly top -> bottom so parent outcomes cascade to child fields.
+#
+# 4-branch case_when() semantics per rule:
+#   1. Valid recorded value present     -> keep recorded value
+#   2. Any parent column is pd.NA       -> pd.NA (propagation of missingness)
+#   3. All `when` conditions satisfied  -> pd.NA (required field left blank)
+#   4. Otherwise (TRUE)                 -> "Not Applicable"
+# =============================================================================
+conditional_imputation:
+  enabled: true
+  missing_label: null             # null -> native pd.NA (empty cell in CSV); set "Missing" for literal text
+  not_applicable_label: "Not Applicable"
+  fill_all_missing: true
+
+  sets:
+    municipios_amva:
+      - "Medellín"
+      - "Itagüí"
+      - "Envigado"
+      - "Sabaneta"
+      - "Caldas"
+      - "La estrella"
+      - "Bello"
+      - "Barbosa"
+      - "Copacabana"
+      - "Girardota"
+      - "Corregimiento de Altavista"
+      - "Corregimiento de Palmitas"
+      - "Corregimiento de San Antonio de Prado"
+      - "Corregimiento de San Cristobal"
+      - "Corregimiento de Santa Elena"
+
+  rules:
+    # -------------------------------------------------------------------------
+    # 1. Identification
+    # -------------------------------------------------------------------------
+    - name: "another_id"
+      targets: ["another_id"]
+      when:
+        - column: "identity_document_type"
+          equals: "Other ID Document"
+
+    # -------------------------------------------------------------------------
+    # 2. Birthplace Hierarchy
+    # -------------------------------------------------------------------------
+    - name: "birthplace_colombia"
+      targets: ["birth_department", "municipality_birth"]
+      when:
+        - column: "country_birth"
+          equals: "Colombia"
+
+    # -------------------------------------------------------------------------
+    # 3. Residence Hierarchy (Granular Drill-Down — top-down cascade)
+    # -------------------------------------------------------------------------
+    - name: "department_residence"
+      targets: ["department_residence"]
+      when:
+        - column: "country_residence"
+          equals: "Colombia"
+
+    - name: "municipality_residence"
+      targets: ["municipality_residence"]
+      when:
+        - column: "country_residence"
+          equals: "Colombia"
+        - column: "department_residence"
+          equals: "Antioquia"
+
+    - name: "another_municipality_res"
+      targets: ["another_municipality_res"]
+      when:
+        - column: "country_residence"
+          equals: "Colombia"
+        - column: "department_residence"
+          equals: "Antioquia"
+        - column: "municipality_residence"
+          equals: "Residencia fuera del Valle de Aburrá"
+
+    - name: "neighborhood_residence"
+      targets: ["neighborhood_residence"]
+      when:
+        - column: "country_residence"
+          equals: "Colombia"
+        - column: "department_residence"
+          equals: "Antioquia"
+        - column: "municipality_residence"
+          in_values: "municipios_amva"
+
+    - name: "commune_residence"
+      targets: ["commune_residence"]
+      when:
+        - column: "country_residence"
+          equals: "Colombia"
+        - column: "department_residence"
+          equals: "Antioquia"
+        - column: "municipality_residence"
+          equals: "Medellín"
+
+    - name: "residence_colombia_general"
+      targets: ["area_residence", "healthcare_system"]
+      when:
+        - column: "country_residence"
+          equals: "Colombia"
+
+    # -------------------------------------------------------------------------
+    # 4. Clinical Logic
+    # -------------------------------------------------------------------------
+    - name: "diagnostic_site"
+      targets: ["diagnostic_site"]
+      when:
+        - column: "diagnostic_residency"
+          in_values: ["Yes", "No"]
+
+    - name: "insulin_types"
+      target_prefix: "insulin_types/"
+      when:
+        - column: "insulin_therapy"
+          equals: "Yes"
+
+    - name: "another_insulin"
+      targets: ["another_insulin"]
+      when:
+        - column: "insulin_therapy"
+          equals: "Yes"
+        - column: "insulin_types/11"
+          equals: "Yes"
+
+    - name: "autoantibodies_timeline"
+      targets: ["year_positive_ab_lab", "time_positive"]
+      when:
+        - column: "autoantibodies"
+          equals: "Positive"
+
+    - name: "death_date"
+      targets: ["death_date"]
+      when:
+        - column: "death"
+          equals: "Yes"
+
+  # ---------------------------------------------------------------------------
+  # 5. Cleanup — optional free-text fields keep "" instead of "Missing"
+  # ---------------------------------------------------------------------------
+  restore_empty_columns:
+    - "observations"
+
+# =============================================================================
+# CROSS-COLUMN COHERENCE CHECKS — read-only audit flags (logged to audit_log.csv)
+# Never modifies cleaned_db.csv.
+# =============================================================================
+cross_column_checks:
+  enabled: true
+
+  # Chronological consistency: `col` (year or date's year) must be >= `gte`
+  chronology_gte:
+    - col: "year_diagnosis"
+      gte: "birthdate_year"
+      severity: "error"
+    - col: "year_symptoms"
+      gte: "birthdate_year"
+      severity: "error"
+    - col: "year_clinical_debut"
+      gte: "birthdate_year"
+      severity: "error"
+    - col: "year_insulin"
+      gte: "birthdate_year"
+      severity: "error"
+    - col: "year_consultation"
+      gte: "birthdate_year"
+      severity: "error"
+    - col: "year_positive_ab_lab"
+      gte: "birthdate_year"
+      severity: "error"
+    - col: "death_date"
+      gte: "birthdate_year"
+      severity: "error"
+    - col: "year_diagnosis"
+      gte: "year_symptoms"
+      severity: "warning"
+    - col: "year_insulin"
+      gte: "year_diagnosis"
+      severity: "warning"
+
+  # Flag rows where a conditional child has a value even though parent excludes it
+  check_skip_logic_violations: true
+
+  # Read-only alert when last token of first_name repeats as first token of last_name
+  check_name_surname_overlap: true
+  first_name_col: "first_name"
+  last_name_col: "last_name"
+

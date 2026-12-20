@@ -50,6 +50,12 @@ class Reason:
     MAP_VALUES_NO_MATCH     = "map_values_no_match"
     # schema column not present in the raw data
     COLUMN_MISSING          = "column_in_schema_not_in_data"
+    # cross-column chronological inconsistency (e.g. year_diagnosis < birthdate_year)
+    CHRONOLOGY_INCONSISTENCY = "chronology_inconsistency"
+    # value present on a conditional child column when parent excludes it
+    SKIP_LOGIC_VIOLATION     = "value_present_when_not_applicable"
+    # last token of first_name repeated as first token of last_name (read-only alert)
+    NAME_SURNAME_OVERLAP     = "name_surname_overlap"
 
 
 # ---------------------------------------------------------------------------

@@ -151,12 +151,122 @@ class OutputConfig(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# Conditional imputation (cascading Missing vs Not Applicable)
+# ---------------------------------------------------------------------------
+
+class ConditionClause(BaseModel):
+    """
+    A single parent-column predicate evaluated as part of a conditional rule.
+    Exactly one of `equals` or `in_values` (a literal list or a reference to a
+    named set under `conditional_imputation.sets`) must be specified.
+    """
+    column:    str
+    equals:    Optional[Any] = None
+    in_values: Optional[list[Any] | str] = None
+
+    model_config = {"extra": "allow"}
+
+    @model_validator(mode="after")
+    def check_operator(self) -> "ConditionClause":
+        if self.equals is None and self.in_values is None:
+            raise ValueError(
+                f"ConditionClause on column '{self.column}': "
+                f"must specify either 'equals' or 'in_values'."
+            )
+        if self.equals is not None and self.in_values is not None:
+            raise ValueError(
+                f"ConditionClause on column '{self.column}': "
+                f"cannot specify both 'equals' and 'in_values'."
+            )
+        return self
+
+
+class ConditionalRule(BaseModel):
+    """
+    Defines one step in the cascading conditional imputation pipeline.
+    Targets either an explicit list of `targets` or all columns matching
+    `target_prefix` (e.g. "insulin_types/").
+    All clauses in `when` are combined with logical AND; their `column`
+    names automatically act as the parent variables for missingness
+    propagation (plus any additional `parents` explicitly listed).
+    """
+    name:          Optional[str] = None
+    targets:       list[str]     = []
+    target_prefix: Optional[str] = None
+    parents:       list[str]     = []
+    when:          list[ConditionClause]
+
+    model_config = {"extra": "allow"}
+
+    @model_validator(mode="after")
+    def check_targets_specified(self) -> "ConditionalRule":
+        if not self.targets and not self.target_prefix:
+            raise ValueError(
+                f"ConditionalRule '{self.name or 'unnamed'}': "
+                f"must specify 'targets' or 'target_prefix'."
+            )
+        if not self.when:
+            raise ValueError(
+                f"ConditionalRule '{self.name or 'unnamed'}': "
+                f"'when' must contain at least one condition clause."
+            )
+        return self
+
+
+class ConditionalImputationConfig(BaseModel):
+    """
+    Top-level configuration for cascading Missing (pd.NA or label) / Not Applicable imputation.
+    Set `missing_label: null` to keep native pd.NA for true missing values (recommended for
+    Python/R analysis), or set a string like `"Missing"` to materialize a literal tag.
+    """
+    enabled:               bool                 = True
+    missing_label:         Optional[str]        = None
+    not_applicable_label:  str                  = "Not Applicable"
+    fill_all_missing:      bool                 = True
+    sets:                  dict[str, list[Any]] = {}
+    rules:                 list[ConditionalRule] = []
+    restore_empty_columns: list[str]            = []
+
+    model_config = {"extra": "allow"}
+
+
+# ---------------------------------------------------------------------------
+# Cross-column coherence checks (read-only audit flags)
+# ---------------------------------------------------------------------------
+
+class ChronologyRule(BaseModel):
+    """Asserts that `col` (year or date's year) is >= `gte` (year or date's year)."""
+    col:      str
+    gte:      str
+    severity: Literal["error", "warning"] = "error"
+
+    model_config = {"extra": "allow"}
+
+
+class CrossColumnChecksConfig(BaseModel):
+    """
+    Read-only cross-column quality checks logged to audit_log.csv.
+    Never mutates cleaned_db.csv.
+    """
+    enabled:                     bool                 = True
+    chronology_gte:              list[ChronologyRule] = []
+    check_skip_logic_violations: bool                 = True
+    check_name_surname_overlap:  bool                 = True
+    first_name_col:              str                  = "first_name"
+    last_name_col:               str                  = "last_name"
+
+    model_config = {"extra": "allow"}
+
+
+# ---------------------------------------------------------------------------
 # Top-level schema
 # ---------------------------------------------------------------------------
 
 class ValidationSchema(BaseModel):
-    global_config: GlobalConfig
-    variables:     dict[str, VariableRule]
-    output:        OutputConfig = OutputConfig() 
-    
+    global_config:          GlobalConfig
+    variables:              dict[str, VariableRule]
+    output:                 OutputConfig = OutputConfig()
+    conditional_imputation: Optional[ConditionalImputationConfig] = None
+    cross_column_checks:    Optional[CrossColumnChecksConfig]     = None
+
     model_config = {"extra": "allow"}

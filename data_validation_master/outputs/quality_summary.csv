@@ -1,0 +1,21 @@
+metric,value,unit,description
+total_rows,2223.0,count,Total de registros (filas)
+total_columns,94.0,count,Total de variables validadas (columnas)
+discrete_columns,86.0,count,Variables discretas / categóricas / texto
+pct_discrete_columns,91.49,%,Porcentaje de variables discretas
+continuous_columns,7.0,count,"Variables continuas / numéricas (int, float)"
+pct_continuous_columns,7.45,%,Porcentaje de variables continuas
+date_columns,1.0,count,Variables de fecha (date)
+all_missing_columns,0.0,count,Columnas completamente vacías (0 valores válidos)
+pct_all_missing_columns,0.0,%,Porcentaje de columnas 100% vacías
+complete_rows_applicable,7.0,count,Filas sin ningún faltante real (respetando Not Applicable y opcionales)
+pct_complete_rows_applicable,0.31,%,Porcentaje de filas 100% completas en campos aplicables
+total_cells,208962.0,count,Total de celdas en la matriz (filas x columnas)
+valid_cells,176099.0,count,Celdas con dato válido registrado
+pct_valid_cells,84.27,%,Porcentaje de celdas con dato válido
+missing_real_cells,22449.0,count,Celdas con dato faltante real (Missing / pd.NA)
+pct_missing_real_cells,10.74,%,Porcentaje de celdas con faltante real
+not_applicable_cells,10414.0,count,Celdas inaplicables por salto lógico (Not Applicable)
+pct_not_applicable_cells,4.98,%,Porcentaje de celdas Not Applicable
+optional_empty_cells,0.0,count,Celdas vacías en campos de texto libre opcional (observations)
+total_audit_events,3331.0,count,Total de eventos registrados en audit_log.csv

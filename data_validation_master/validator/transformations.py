@@ -351,6 +351,127 @@ def collapse_spaces_date(series: pd.Series) -> pd.Series:
     return series.apply(_clean)
 
 
+_MONTH_TEXT_PATTERN = re.compile(
+    r"\b("
+    r"enero|ene|january|jan|"
+    r"febrero|february|feb|"
+    r"marzo|march|mar|"
+    r"abril|april|abr|apr|"
+    r"mayo|may|"
+    r"junio|june|jun|"
+    r"julio|july|jul|"
+    r"agosto|august|ago|aug|"
+    r"septiembre|september|sept|sep|"
+    r"octubre|october|oct|"
+    r"noviembre|november|nov|"
+    r"diciembre|december|dic|dec"
+    r")[-/\s]*(\d{2}|\d{4})\b",
+    flags=re.IGNORECASE,
+)
+
+_MONTH_PREFIX_TO_NUM = {
+    "ene": "01", "jan": "01",
+    "feb": "02",
+    "mar": "03",
+    "abr": "04", "apr": "04",
+    "may": "05",
+    "jun": "06",
+    "jul": "07",
+    "ago": "08", "aug": "08",
+    "sep": "09",
+    "oct": "10",
+    "nov": "11",
+    "dic": "12", "dec": "12",
+}
+
+
+def standardize_episode_dates(series: pd.Series) -> pd.Series:
+    """
+    Standardize comma-separated care-episode date lists (`year_episode`,
+    `year_episode_dm`) to uniform `MM/YYYY, MM/YYYY` format.
+
+    Ported from STEP-T1D R `estandarizar_fechas_rapido` + `collapse_spaces_date`:
+      - Replaces semicolons with commas and removes asterisks (`*`).
+      - Strips leading/trailing punctuation noise (`,`, `.`, `|`, `-`, etc.).
+      - Splits dates separated only by spaces (`06/2023 07/2023` -> `06/2023, 07/2023`)
+        and glued `MM/YYYYMM/YYYY` pairs (`10/202512/2025` -> `10/2025, 12/2025`).
+      - Converts internal month-year commas (`12,2024` -> `12/2024`).
+      - Translates Spanish/English month names (`ene14`, `oct-13`, `may-17` -> `01/2014`, ...).
+      - Zero-pads 1-digit months (`5/2015` -> `05/2015`) and expands 2-digit years (`04/18` -> `04/2018`).
+      - Collapses duplicate commas and standardizes `, ` spacing.
+      - Leaves true data-entry typos (truncated 3-digit years `04/202`, 5-digit years
+        `04/20263`, `DD/MM/YYYY`) untouched so the regex pattern check flags them
+        in audit_log.csv.
+    """
+    def _expand_year(yr: str) -> str:
+        return f"20{yr}" if len(yr) == 2 else yr
+
+    def _replace_month_text(match: re.Match) -> str:
+        month_token = match.group(1).lower()[:3]
+        yr = _expand_year(match.group(2))
+        month_num = _MONTH_PREFIX_TO_NUM.get(month_token, "01")
+        return f"{month_num}/{yr}"
+
+    def _pad_month_year(match: re.Match) -> str:
+        month_int = int(match.group(1))
+        yr = _expand_year(match.group(2))
+        if 1 <= month_int <= 12:
+            return f"{month_int:02d}/{yr}"
+        return match.group(0)
+
+    def _clean(val):
+        if pd.isna(val):
+            return pd.NA
+        text = str(val).strip()
+        if text.lower() in ("nan", "none", "null", ""):
+            return pd.NA
+
+        # 1. Replace semicolons with commas, remove asterisks, normalize whitespace
+        text = text.replace(";", ",").replace("*", "")
+        text = re.sub(r"\s+", " ", text).strip()
+
+        # 2. Strip leading/trailing non-alphanumeric noise (commas, dots, pipes, etc.)
+        text = re.sub(r"^[^a-zA-Z0-9]+|[^a-zA-Z0-9]+$", "", text)
+
+        # 3a. Split glued MM/YYYYMM/YYYY dates with no separator
+        #     (e.g., "10/202512/2025" -> "10/2025, 12/2025"; loop handles 3+ glued)
+        glued_pat = re.compile(
+            r"(\b\d{1,2}/(?:19|20)\d{2})((?:0[1-9]|1[0-2])/(?:19|20)\d{2})"
+            r"(?=$|[^0-9]|(?:0[1-9]|1[0-2])/(?:19|20)\d{2})"
+        )
+        while glued_pat.search(text):
+            text = glued_pat.sub(r"\1, \2", text)
+
+        # 3b. Separate space-separated dates without comma (apply twice for runs of 3+)
+        space_sep_pat = r"(\b\d{1,2}/\d{2,4}|\b(?:19|20)\d{2})\s+(\d{1,2}/\d{2,4}|(?:19|20)\d{2}\b)"
+        text = re.sub(space_sep_pat, r"\1, \2", text)
+        text = re.sub(space_sep_pat, r"\1, \2", text)
+
+        # 4. Internal comma instead of slash (e.g., "12,2024" -> "12/2024")
+        #    Negative lookbehind/lookahead avoids touching "03/2019,04/2019"
+        text = re.sub(
+            r"(?<![/\d])\b(\d{1,2}),((?:19|20)\d{2}|\d{2})\b(?!/\d)",
+            r"\1/\2",
+            text,
+        )
+
+        # 5. Convert Spanish/English month names (e.g., "ene14", "oct-13") -> "MM/YYYY"
+        text = _MONTH_TEXT_PATTERN.sub(_replace_month_text, text)
+
+        # 6. Pad 1-digit month & expand 2-digit year (avoid DD/MM/YYYY, 3-digit or 5-digit years)
+        text = re.sub(r"(?<!/)\b(\d{1,2})/(\d{2}|\d{4})\b(?!/)", _pad_month_year, text)
+
+        # 7. Normalize spacing around commas & collapse repeated commas
+        text = re.sub(r"\s*,\s*", ", ", text)
+        text = re.sub(r"(?:,\s*)+", ", ", text)
+        text = re.sub(r"^[^a-zA-Z0-9]+|[^a-zA-Z0-9]+$", "", text)
+        text = re.sub(r"\s+", " ", text).strip()
+
+        return text if text else pd.NA
+
+    return series.apply(_clean).astype(object)
+
+
 # ---------------------------------------------------------------------------
 # TRANSFORMATIONS registry
 # Maps the YAML transformation name string → function.
@@ -363,28 +484,29 @@ def collapse_spaces_date(series: pd.Series) -> pd.Series:
 
 TRANSFORMATIONS: dict[str, callable] = {
     # ── string cleaning ──────────────────────────────────────────────────────
-    "trim":                  trim,
-    "uppercase":             uppercase,
-    "lowercase":             lowercase,
-    "collapse_spaces":       collapse_spaces,
-    "sanitize":              sanitize,
-    "empty_to_null":         empty_to_null,
-    "smart_title_case":      smart_title_case,
-    "to_str":                to_str, 
+    "trim":                      trim,
+    "uppercase":                 uppercase,
+    "lowercase":                 lowercase,
+    "collapse_spaces":           collapse_spaces,
+    "sanitize":                  sanitize,
+    "empty_to_null":             empty_to_null,
+    "smart_title_case":          smart_title_case,
+    "to_str":                    to_str,
     # ── numeric ──────────────────────────────────────────────────────────────
-    "to_int":                to_int,
-    "to_float":              to_float,
-    "negative_to_null":      negative_to_null,
+    "to_int":                    to_int,
+    "to_float":                  to_float,
+    "negative_to_null":          negative_to_null,
     # ── date ─────────────────────────────────────────────────────────────────
-    "to_date":               to_date,
-    "extract_year":          extract_year,
-    "to_none":               to_none,
+    "to_date":                   to_date,
+    "extract_year":              extract_year,
+    "to_none":                   to_none,
     # ── domain-specific ──────────────────────────────────────────────────────
-    "extract_month_name":    extract_month_name,
-    "extract_commune_name":  extract_commune_name,
-    "normalize_accents_key": normalize_accents_key,
-    #-- list of dates as string -----------------------------------------------
-    'collapse_spaces_date': collapse_spaces,
+    "extract_month_name":        extract_month_name,
+    "extract_commune_name":      extract_commune_name,
+    "normalize_accents_key":     normalize_accents_key,
+    # ── list of dates as string ──────────────────────────────────────────────
+    "collapse_spaces_date":      collapse_spaces_date,
+    "standardize_episode_dates": standardize_episode_dates,
     # ── handled in validator (need rule context) ──────────────────────────────
     # "map_values" → validator._apply_single_transform uses rule.map_values
     # "encode"     → validator._apply_single_transform uses rule.encoding

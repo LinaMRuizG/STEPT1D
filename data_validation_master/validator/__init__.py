@@ -19,8 +19,20 @@ Quick start:
 
 from .validator       import DataValidator
 from .audit           import AuditLog, Reason
-from .rules           import ValidationSchema, VariableRule, GlobalConfig
-from .transformations import TRANSFORMATIONS, apply_map_values
+from .cross_checks    import run_cross_column_checks
+from .imputation      import apply_conditional_imputation
+from .quality         import build_capture_rules_map, build_quality_report, build_quality_summary
+from .rules           import (
+    ChronologyRule,
+    ConditionClause,
+    ConditionalImputationConfig,
+    ConditionalRule,
+    CrossColumnChecksConfig,
+    GlobalConfig,
+    ValidationSchema,
+    VariableRule,
+)
+from .transformations import TRANSFORMATIONS, apply_map_values, standardize_episode_dates
 
 __all__ = [
     "DataValidator",
@@ -29,6 +41,17 @@ __all__ = [
     "ValidationSchema",
     "VariableRule",
     "GlobalConfig",
+    "ConditionalImputationConfig",
+    "ConditionalRule",
+    "ConditionClause",
+    "CrossColumnChecksConfig",
+    "ChronologyRule",
+    "apply_conditional_imputation",
+    "run_cross_column_checks",
+    "build_capture_rules_map",
+    "build_quality_report",
+    "build_quality_summary",
     "TRANSFORMATIONS",
     "apply_map_values",
+    "standardize_episode_dates",
 ]
