@@ -1,18 +1,21 @@
 [tool.poetry]
 name = "master_validator"
-version = "0.2.0"
-description = "STEP-T1D declarative data validation, conditional imputation, and quality auditing library"
+version = "0.3.0"
+description = "STEP-T1D declarative data validation, conditional imputation, quality auditing, and patient deduplication library"
 authors = ["Lina Ruiz <your_email@example.com>"]
 readme = "data_validation_master/README.md"
 
-# Point directly to the 'validator' package inside 'data_validation_master'
+# Expose both independent packages from the same STEPT1D repository (Option A)
 packages = [
-    { include = "validator", from = "data_validation_master" }
+    { include = "validator", from = "data_validation_master" },
+    { include = "deduplicator", from = "duplicates_identification_master" },
 ]
 
-# Include additional configuration files (like your YAML schema) inside the package
+# Include additional YAML schemas/configs inside the distribution
 include = [
-    "data_validation_master/*.yaml"
+    "data_validation_master/*.yaml",
+    "duplicates_identification_master/*.yaml",
+    "duplicates_identification_master/deduplicator/*.yaml",
 ]
 
 [tool.poetry.dependencies]

@@ -22,9 +22,9 @@ When you pass a raw KoboToolbox CSV export into `DataValidator`, the library tra
    - Renames the long Spanish KoboToolbox headers into **94 concise `snake_case` variable names** and drops extra Kobo metadata columns.
 3. **Separates true missing data from form skip logic**: Evaluates parent-to-child dependencies in a top-down cascade (identification, birthplace, residence hierarchy, insulin therapy, autoantibodies, and mortality). When a field is blank because a parent answer meant the question did not apply (for example, `death_date` when `death == "No"`, or `commune_residence` outside Medellín), it marks the cell as `"Not Applicable"`. When a required field was genuinely left unanswered — or when its parent variable is itself missing — it stays as a native missing value (`pd.NA`). Optional researcher notes (`observations`) are kept as empty strings (`""`) so they are not miscounted as missing.
 4. **Runs read-only quality and coherence audits**: Checks every column against allowed values, numeric bounds, lengths, and regex patterns, and then runs cross-column checks (such as flagging clinical events recorded before a patient's birth year, values entered when a parent excludes them, or potential name/surname overlaps). None of these audit checks silently delete data — every finding is logged with row and column context so the team can review and fix errors at the source in KoboToolbox.
-5. **Produces standardized deliverables and quality metrics**: Filters the cleaned dataset to the 94 canonical study variables and exports the cleaned table, the row-level audit log, a per-variable completeness report, and a global quality summary.
+5. **Produces standardized deliverables and quality metrics**: Filters the cleaned dataset to the 94 canonical study variables and exports the cleaned table, the row-level audit log, a per-variable completeness report, a global quality summary, and a **per-row review table** (`flagged_rows_review.csv`) with a plain-English diagnosis for every Error or Warning row. If the team decides to exclude specific reviewed rows, `v.drop_rows(...)` removes only those chosen rows and documents them in `excluded_rows.csv`.
 
-👉 For the exact structure and columns of all four generated files (`cleaned_db.csv`, `audit_log.csv`, `quality_report.csv`, and `quality_summary.csv`), see the **[Output Files Reference](#4-output-files-reference)** section below.
+👉 For the exact structure and columns of all generated files (`cleaned_db.csv`, `audit_log.csv`, `quality_report.csv`, `quality_summary.csv`, `flagged_rows_review.csv`, and `excluded_rows.csv`), see the **[Output Files Reference](#4-output-files-reference)** section below.
 
 ---
 
@@ -181,7 +181,15 @@ v = DataValidator(
 # 3. Optional: inspect DataFrames directly in memory
 cleaned_df = v.get_cleaned()
 quality_df = v.get_quality_report()
+flagged_df = v.get_flagged_rows()
 audit_df   = v.get_audit()
+
+# 4. Optional: remove specific rows after reviewing flagged_rows_review.csv
+# Option 1 — pass row_index numbers directly:
+# v.drop_rows([81, 314, 1880]).save()
+#
+# Option 2 — pass an edited flagged_rows_review.csv (e.g. with a "delete" column marked "Yes"):
+# v.drop_rows("outputs/flagged_rows_review_edited.csv", filter_col="delete").save()
 ```
 
 #### R / Quarto Example
@@ -219,18 +227,22 @@ audit_log       <- read_csv("outputs/audit_log.csv")
 | `report_by_column()` | Prints audit event counts grouped by `column` and `reason`. | `self` |
 | `report_imputation()` | Prints Valid / Missing / Not Applicable / Empty counts per affected column. | `self` |
 | `report_quality()` | Prints the 20 global structural & completeness metrics. | `self` |
-| `save(output_path=None, audit_path=None, quality_report_path=None, quality_summary_path=None)` | Filters columns using `output.keep_columns` and exports all 4 CSVs (defaults to `Path.cwd() / "outputs"` or the parent directory of `output_path`). | `self` |
+| `report_flagged_rows(max_rows=20)` | Prints a plain-English summary of rows flagged as `Error` or `Warning`. | `self` |
+| `drop_rows(rows, filter_col=None)` | Removes user-selected rows (by list of `row_index` ints, DataFrame, or edited CSV from `flagged_rows_review.csv`), saves them in `self.excluded_rows`, and refreshes all reports. | `self` |
+| `save(output_path=None, audit_path=None, quality_report_path=None, quality_summary_path=None, flagged_rows_path=None, excluded_rows_path=None)` | Filters columns using `output.keep_columns` and exports all CSV outputs (defaults to `Path.cwd() / "outputs"` or the parent directory of `output_path`). | `self` |
 | `get_cleaned()` | Returns a copy of the cleaned DataFrame (`self.cleaned`). | `pd.DataFrame` |
 | `get_audit()` | Returns the full audit log as a DataFrame. | `pd.DataFrame` |
 | `get_imputation_summary()` | Returns the conditional imputation breakdown DataFrame. | `pd.DataFrame` |
 | `get_quality_report()` | Returns the per-variable quality report DataFrame (94 rows). | `pd.DataFrame` |
 | `get_quality_summary()` | Returns the global quality metrics DataFrame (20 rows). | `pd.DataFrame` |
+| `get_flagged_rows()` | Returns the per-row `flagged_rows_review` DataFrame. | `pd.DataFrame` |
+| `get_excluded_rows()` | Returns rows removed via `drop_rows()` (with their diagnoses). | `pd.DataFrame` |
 
 ---
 
 ## 4. Output Files Reference
 
-Calling `v.save()` writes four UTF-8 comma-separated CSV files:
+Calling `v.save()` writes five UTF-8 comma-separated CSV files (plus `excluded_rows.csv` whenever `v.drop_rows()` is used):
 
 ### 4.1 `cleaned_db.csv`
 - Contains the exact **94 columns** listed under `output.keep_columns` in `validation_schema_labels.yaml`, renamed to canonical `snake_case` labels.
@@ -302,6 +314,50 @@ Global structural and completeness snapshot (20 rows: `metric`, `value`, `unit`,
 - Row-level completeness respecting skip logic (`complete_rows_applicable`, `pct_complete_rows_applicable`)
 - Cell-level breakdown (`valid_cells`, `missing_real_cells`, `not_applicable_cells`, `optional_empty_cells`, and percentages)
 - `total_audit_events`
+
+### 4.5 `flagged_rows_review.csv`
+A compact, human-readable **one-row-per-flagged-patient** review sheet designed for the clinical/data team to inspect inconsistencies in Excel or Python without wading through thousands of normal cleaning events. Only rows with at least one `Error` or `Warning` appear here (ordered with `Error` rows first).
+
+| Column | Description |
+| :--- | :--- |
+| `row_index` | Exact 0-based row number in the dataset (pass this list to `v.drop_rows(...)` if you decide to exclude specific rows). |
+| `qc_severity` | `"Error"` (at least one hard impossibility) or `"Warning"` (soft clinical or formatting alert only). |
+| `n_errors` / `n_warnings` | Count of hard errors and soft warnings found on that row. |
+| `affected_columns` | Semicolon-separated list of the columns where issues occurred. |
+| `error_categories` | Semicolon-separated list of issue categories detected on that row. |
+| `diagnosis` | Plain-English explanation of every issue found on that row (e.g., `Impossible chronology (event before birth year): year_diagnosis=2014 < birthdate_year=2026`). |
+| `institution`, `id_number`, `first_name`, `last_name`, `birthdate_year`, `age`, `year_diagnosis` | Patient context columns so reviewers can immediately look up the chart in KoboToolbox or the hospital EHR. |
+
+### 4.6 `excluded_rows.csv` *(created only if `v.drop_rows()` is called)*
+Whenever a reviewer explicitly removes rows using `v.drop_rows(...)`, every removed record is archived in `excluded_rows.csv` along with its `row_index`, `qc_severity`, `error_categories`, and `diagnosis`, ensuring full traceability for study flowcharts (STROBE/CONSORT).
+
+### 4.7 Understanding Row-Level Inconsistencies (Errors vs. Warnings)
+
+By design, **`master_validator` never deletes patient rows automatically** — in an epidemiological study, most flagged rows are real Type 1 Diabetes patients with a single typing mistake that can be corrected in KoboToolbox or resolved when merging duplicate records across hospitals. Instead, every potential inconsistency is grouped into two clear severity levels:
+
+#### Hard Inconsistencies (`Error`)
+These represent situations that are **logically or biologically impossible** as entered and should be checked against the medical chart:
+- **Clinical event recorded before the patient was born** *(e.g., birth year listed as `2021` or `2026`, while diabetes diagnosis or first consultation occurred in `2013` or `2014`)*. Almost always a typo in the birth year — and if the patient appears in another hospital, deduplication can often recover the right birth year.
+- **Implausible age or numeric value** *(e.g., patient age above 100 because birth year was typed as `1900` or `1911` instead of the unknown sentinel `1800`)*.
+- **Missing mandatory identifier** *(e.g., blank institution, patient name, or document number)*.
+- **Value entered on a question that did not apply** *(e.g., a death date filled in for a patient marked as alive, or a Medellín commune filled in for a patient living outside Medellín)*.
+- **Unrecognized survey option** *(an answer that does not match any valid option in the KoboToolbox form)*.
+
+#### Soft Alerts (`Warning`)
+These indicate **minor formatting errors or unusual clinical timelines** where the rest of the patient's record is usually completely valid:
+- **Unusual clinical timeline order** *(e.g., diagnosis year earlier than reported symptom onset, or insulin start year earlier than the documented diagnosis year)* — sometimes caused by approximate recall in retrospective charts.
+- **Date-list typing errors in care episodes** *(e.g., a truncated year like `04/202`, an extra digit like `04/20263`, or a full `DD/MM/YYYY` date entered instead of `MM/YYYY`)* — mechanical punctuation/month-name mistakes are already fixed automatically, so only true human typos remain here.
+- **Text longer than expected** *(free text exceeding the expected character limit)*.
+- **Possible name/surname overlap** *(the patient's second given name also appears as the first word of their surname, e.g., `"Juan Pablo"` + `"Pablo Perez"`)* — flagged for human review rather than auto-edited, because some Spanish surnames legitimately match given names (such as `"Miguel Angel"` + `"Angel Sanchez"`).
+
+#### Informational Cleaning Events *(not shown in `flagged_rows_review.csv`)*
+Normal, expected cleaning actions — such as converting `1800` / `1800-01-01` to missing (`pd.NA`) or auto-correcting minor spelling variants of municipalities/institutions via fuzzy matching — are recorded in `audit_log.csv` for traceability, **not** flagged as Errors or Warnings.
+
+#### How to Selectively Remove Rows After Review
+1. Open `outputs/flagged_rows_review.csv` and inspect the `diagnosis` column.
+2. Decide which rows (if any) truly cannot be salvaged and should be excluded.
+3. Either pass their `row_index` numbers directly to `v.drop_rows([81, 314, ...])` **or** add a column (e.g., `delete`) marked `"Yes"` in the CSV and call `v.drop_rows("outputs/flagged_rows_review.csv", filter_col="delete")`.
+4. Call `v.save()` — `cleaned_db.csv`, `quality_report.csv`, and `quality_summary.csv` are automatically updated, and every removed row is documented in `excluded_rows.csv`.
 
 ---
 

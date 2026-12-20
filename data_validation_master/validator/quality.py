@@ -32,9 +32,188 @@ from typing import Optional
 
 import pandas as pd
 
-from .audit import AuditLog
+from .audit import AuditLog, Reason
 from .imputation import _resolve_targets
 from .rules import ConditionalImputationConfig, ValidationSchema
+
+
+# Audit reasons excluded from row-level inconsistency review (normal cleaning events)
+_INFO_REASONS = {
+    Reason.SENTINEL_TO_NULL,
+    Reason.NEGATIVE_TO_NULL,
+    Reason.FUZZY_CORRECTED,
+    Reason.COLUMN_MISSING,
+}
+
+# Audit reasons classified as hard Errors (structural/clinical impossibilities)
+_ERROR_REASONS = {
+    Reason.UNEXPECTED_NULL,
+    Reason.BELOW_MIN,
+    Reason.ABOVE_MAX,
+    Reason.VALUE_NOT_IN_ALLOWED,
+    Reason.ENCODE_NO_MATCH,
+    Reason.MAP_VALUES_NO_MATCH,
+    Reason.SKIP_LOGIC_VIOLATION,
+}
+
+# Audit reasons classified as Warnings (soft clinical or formatting alerts)
+_WARNING_REASONS = {
+    Reason.PATTERN_MISMATCH,
+    Reason.EXCEEDS_MAX_LENGTH,
+    Reason.NAME_SURNAME_OVERLAP,
+    Reason.FUZZY_NO_MATCH,
+}
+
+
+def _classify_audit_event(reason: str, raw_value) -> Optional[str]:
+    """
+    Classify an audit event into 'Error', 'Warning', or None (informational).
+    For `chronology_inconsistency`, reads the `[error]` / `[warning]` tag in raw_value.
+    """
+    if reason in _INFO_REASONS:
+        return None
+    if reason == Reason.CHRONOLOGY_INCONSISTENCY:
+        text = str(raw_value or "")
+        return "Warning" if "[warning]" in text.lower() else "Error"
+    if reason in _ERROR_REASONS:
+        return "Error"
+    if reason in _WARNING_REASONS:
+        return "Warning"
+    return "Warning"
+
+
+def _diagnose_event(col: str, reason: str, raw_value) -> str:
+    """Produce a plain-English, human-readable diagnosis for a single audit event."""
+    val_str = str(raw_value) if pd.notna(raw_value) else "empty"
+
+    if reason == Reason.CHRONOLOGY_INCONSISTENCY:
+        clean_expr = val_str.replace(" [error]", "").replace(" [warning]", "")
+        if "[warning]" in val_str.lower():
+            return f"Clinical timeline alert: {clean_expr}"
+        return f"Impossible chronology (event before birth year): {clean_expr}"
+    if reason == Reason.ABOVE_MAX:
+        return f"Value above allowed maximum in {col} ({val_str})"
+    if reason == Reason.BELOW_MIN:
+        return f"Value below allowed minimum in {col} ({val_str})"
+    if reason == Reason.UNEXPECTED_NULL:
+        return f"Missing required value in mandatory field {col}"
+    if reason == Reason.VALUE_NOT_IN_ALLOWED:
+        return f"Unrecognized category in {col} ('{val_str}')"
+    if reason == Reason.SKIP_LOGIC_VIOLATION:
+        return f"Value entered in {col} even though parent condition excludes it ({val_str})"
+    if reason == Reason.PATTERN_MISMATCH:
+        preview = val_str if len(val_str) <= 60 else val_str[:57] + "..."
+        return f"Format/pattern mismatch in {col} ('{preview}')"
+    if reason == Reason.EXCEEDS_MAX_LENGTH:
+        return f"Text exceeds max length in {col}"
+    if reason == Reason.NAME_SURNAME_OVERLAP:
+        return f"Second name repeated at start of last_name ({val_str})"
+    if reason in (Reason.ENCODE_NO_MATCH, Reason.MAP_VALUES_NO_MATCH):
+        return f"Unmapped raw response in {col} ('{val_str}')"
+    return f"{reason} in {col} ('{val_str}')"
+
+
+def build_flagged_rows_review(
+    df: pd.DataFrame,
+    audit: Optional[AuditLog],
+) -> pd.DataFrame:
+    """
+    Build a per-row review table (`flagged_rows_review.csv`) summarizing every row
+    that has at least one Error or Warning in `audit`, together with a plain-English
+    diagnosis and key patient/context identifiers for clinical review.
+    """
+    context_candidates = [
+        "institution",
+        "id_number",
+        "first_name",
+        "last_name",
+        "birthdate_year",
+        "age",
+        "year_diagnosis",
+    ]
+    context_cols = [c for c in context_candidates if c in df.columns]
+    base_cols = [
+        "row_index",
+        "qc_severity",
+        "n_errors",
+        "n_warnings",
+        "affected_columns",
+        "error_categories",
+        "diagnosis",
+    ] + context_cols
+
+    if audit is None or len(audit) == 0 or df.empty:
+        return pd.DataFrame(columns=base_cols)
+
+    audit_df = audit.to_dataframe()
+    valid_index_set = set(df.index.tolist())
+
+    per_row: dict[int, dict] = {}
+    for _, rec in audit_df.iterrows():
+        idx = rec["row_index"]
+        if pd.isna(idx):
+            continue
+        try:
+            idx_int = int(idx)
+        except (TypeError, ValueError):
+            continue
+        if idx_int not in valid_index_set:
+            continue
+
+        sev = _classify_audit_event(rec["reason"], rec["raw_value"])
+        if sev is None:
+            continue
+
+        entry = per_row.setdefault(
+            idx_int,
+            {
+                "n_errors": 0,
+                "n_warnings": 0,
+                "cols": [],
+                "reasons": [],
+                "diagnoses": [],
+            },
+        )
+        if sev == "Error":
+            entry["n_errors"] += 1
+        else:
+            entry["n_warnings"] += 1
+
+        col_name = str(rec["column"])
+        reason_str = str(rec["reason"])
+        diag_str = _diagnose_event(col_name, reason_str, rec["raw_value"])
+
+        if col_name not in entry["cols"]:
+            entry["cols"].append(col_name)
+        if reason_str not in entry["reasons"]:
+            entry["reasons"].append(reason_str)
+        if diag_str not in entry["diagnoses"]:
+            entry["diagnoses"].append(diag_str)
+
+    if not per_row:
+        return pd.DataFrame(columns=base_cols)
+
+    rows = []
+    for idx_int, info in per_row.items():
+        qc_sev = "Error" if info["n_errors"] > 0 else "Warning"
+        row_dict = {
+            "row_index": idx_int,
+            "qc_severity": qc_sev,
+            "n_errors": info["n_errors"],
+            "n_warnings": info["n_warnings"],
+            "affected_columns": "; ".join(info["cols"]),
+            "error_categories": "; ".join(info["reasons"]),
+            "diagnosis": " | ".join(info["diagnoses"]),
+        }
+        for c in context_cols:
+            row_dict[c] = df.at[idx_int, c]
+        rows.append(row_dict)
+
+    out = pd.DataFrame(rows, columns=base_cols)
+    sev_order = {"Error": 0, "Warning": 1}
+    out["_sev_rank"] = out["qc_severity"].map(sev_order)
+    out = out.sort_values(["_sev_rank", "row_index"]).drop(columns=["_sev_rank"]).reset_index(drop=True)
+    return out
 
 
 def _format_rule_description(rule) -> str:

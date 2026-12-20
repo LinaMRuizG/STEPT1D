@@ -1,0 +1,154 @@
+# =============================================================================
+# STEP-T1D — DUPLICATES IDENTIFICATION & CONSOLIDATION CONFIG
+# Implements Pasos 7–13 from STEP-T1D_Prepacion de datos.qmd declaratively.
+# =============================================================================
+
+# Abbreviated institution suffixes for wide binary flags (inst_*) and episode pivots
+institution_suffixes:
+  "Clinica Noel":                                 "noel"
+  "Hospital Manuel Uribe Angel":                  "mua"
+  "Hospital Alma Mater de Antioquia":             "alma_mater"
+  "Hospital General de Medellin":                 "hgm"
+  "Neurum":                                       "neurum"
+  "Hospital Universitario San Vicente Fundacion": "san_vicente"
+  "Hospital Marco Fidel Suarez":                  "marco_fidel"
+  "Metrosalud":                                   "metrosalud"
+  "Hospital Pablo Tobon Uribe":                   "pablo_tobon"
+  "Clid":                                         "clid"
+  "Clinica ABC":                                  "abc"
+  "Hospital Venancio Diaz Diaz":                  "venancio_diaz"
+
+# Meta-sources grouped by institution suffixes
+meta_sources:
+  meta_alta_complejidad:       ["alma_mater", "pablo_tobon", "san_vicente"]
+  meta_red_publica:            ["mua", "hgm", "marco_fidel", "metrosalud", "venancio_diaz"]
+  meta_centros_especializados: ["noel", "neurum", "clid", "abc"]
+
+# Columns dropped before entering wide institutional representation (Paso 7)
+# Note: year_consultation and month_consultation are intentionally preserved.
+drop_before_wide:
+  - "observations"
+  - "another_id"
+  - "age"
+  - "time_diagnosis"
+  - "time_symptoms"
+  - "time_clinical_debut"
+  - "time_insulin"
+  - "time_positive"
+  - "researcher_name"
+
+# Rule R0: ordinal legal priority of identity document types
+document_priority:
+  "Citizenship ID":     5
+  "Foreigner ID":       4
+  "Identity Card":      3
+  "Birth Certificate":  2
+  "Other ID Document":  1
+
+# Whether to strip second-name overlap at start of last_name after R0 merge (Paso 9.3.3)
+clean_merged_name_overlap: true
+
+# Rule R1: positive prevalence ("Yes" > "No" and "Positive" > "Negative")
+r1_positive_prevalence_cols:
+  - "hospital_diagnosis"
+  - "insulin_therapy"
+  - "insulin_pump"
+  - "glucose_monitoring"
+  - "glucometria"
+  - "other_hypoglycemic"
+  - "autoantibodies"
+  - "comp_renal"
+  - "comp_eyes"
+  - "comp_foot"
+  - "amputation"
+  - "hta"
+  - "cvd"
+  - "obesity"
+  - "covid_19"
+  - "dka_history"
+  - "hypoglycemia"
+  - "mental_health"
+  - "other_autoimmune"
+  - "death"
+
+r1_positive_prevalence_prefixes:
+  - "diagnostic_codes/"
+  - "insulin_types/"
+  - "ant_"
+
+# Rule R2: temporal recency based on max care-episode date (fecha_max_episode)
+r2_recency_cols:
+  - "sex"
+  - "country_birth"
+  - "birth_department"
+  - "municipality_birth"
+  - "country_residence"
+  - "department_residence"
+  - "municipality_residence"
+  - "another_municipality_res"
+  - "address_res"
+  - "neighborhood_residence"
+  - "commune_residence"
+  - "area_residence"
+  - "healthcare_system"
+  - "diagnostic_confirmation"
+  - "diagnostic_residency"
+  - "diagnostic_site"
+  - "another_insulin"
+
+# Rule R3: earliest historical numeric year (minimum valid year)
+r3_min_year_cols:
+  - "birthdate_year"
+  - "year_diagnosis"
+  - "year_symptoms"
+  - "year_clinical_debut"
+  - "year_insulin"
+  - "year_positive_ab_lab"
+  - "year_consultation"
+
+# Rule R4: earliest chronological month (January = 1 ... December = 12)
+r4_min_month_cols:
+  - "birthdate_month"
+  - "month_diagnosis"
+  - "month_symptoms"
+  - "month_clinical_debut"
+  - "month_insulin"
+  - "month_consultation"
+
+# Rule R5: earliest confirmed death date (YYYY-MM-DD)
+r5_death_date_col: "death_date"
+
+# Critical variables audited for 0 residual discrepancies within GRP_ clusters (Paso 10)
+audit_critical_vars:
+  - "first_name"
+  - "last_name"
+  - "identity_document_type"
+  - "id_number"
+  - "sex"
+  - "birthdate_year"
+  - "neighborhood_residence"
+  - "municipality_residence"
+  - "healthcare_system"
+  - "year_symptoms"
+  - "year_clinical_debut"
+  - "year_diagnosis"
+  - "hospital_diagnosis"
+  - "year_insulin"
+  - "insulin_therapy"
+  - "insulin_pump"
+  - "comp_renal"
+  - "comp_eyes"
+  - "comp_foot"
+  - "dka_history"
+  - "year_positive_ab_lab"
+  - "death"
+
+# Paso 13 (opt-in): proxy imputation & derived age cutoff date
+proxy_imputation:
+  cutoff_date: "2025-12-31"
+  default_birth_month_if_missing: 7
+  year_diagnosis_proxies:
+    - "year_symptoms"
+    - "year_clinical_debut"
+    - "year_insulin"
+    - "year_consultation"

@@ -6,8 +6,12 @@ venv/
 data_confidential/
 **/outputs/cleaned_db.csv
 **/outputs/audit_log.csv
+**/outputs/flagged_rows_review.csv
+**/outputs/excluded_rows.csv
+**/outputs_dedup/
+duplicates_identification_master/outputs/
 **/bd_paso13_imputada.csv
-# (Or replace the 3 lines above with `**/outputs/` to ignore all validator outputs)
+# (Or replace the lines above with `**/outputs/` to ignore all validator/deduplicator outputs)
 
 # Images
 Images/

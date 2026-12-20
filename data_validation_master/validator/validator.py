@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import unicodedata
 from pathlib import Path
-from typing import Optional
+from typing import Iterable, Optional, Union
 
 import pandas as pd
 import yaml
@@ -45,7 +45,7 @@ from rapidfuzz import fuzz, process
 from .audit import AuditLog, Reason
 from .cross_checks import run_cross_column_checks
 from .imputation import apply_conditional_imputation
-from .quality import build_quality_report, build_quality_summary
+from .quality import build_flagged_rows_review, build_quality_report, build_quality_summary
 from .rules import (
     ConditionalImputationConfig,
     CrossColumnChecksConfig,
@@ -96,8 +96,10 @@ class DataValidator:
         self.imputation_summary = pd.DataFrame(
             columns=["column", "valid", "missing", "not_applicable", "empty"]
         )
-        self.quality_report  = pd.DataFrame()
-        self.quality_summary = pd.DataFrame()
+        self.quality_report      = pd.DataFrame()
+        self.quality_summary     = pd.DataFrame()
+        self.flagged_rows_review = pd.DataFrame()
+        self.excluded_rows       = pd.DataFrame()
 
     # =========================================================================
     # Schema loading
@@ -601,7 +603,7 @@ class DataValidator:
         ]
 
     def _compute_quality_reports(self) -> None:
-        """Build quality_report (Paso 4) and quality_summary (Pasos 2 & 6)."""
+        """Build quality_report (Paso 4), quality_summary (Pasos 2 & 6), and flagged_rows_review."""
         report_cols = self._get_report_columns()
         self.quality_report = build_quality_report(
             df=self.cleaned,
@@ -616,7 +618,16 @@ class DataValidator:
             quality_report=self.quality_report,
             audit=self.audit,
         )
-        print(f"  ✓ Quality reports built ({len(self.quality_report)} variable(s))")
+        self.flagged_rows_review = build_flagged_rows_review(
+            df=self.cleaned,
+            audit=self.audit,
+        )
+        n_err = int((self.flagged_rows_review["qc_severity"] == "Error").sum()) if not self.flagged_rows_review.empty else 0
+        n_warn = int((self.flagged_rows_review["qc_severity"] == "Warning").sum()) if not self.flagged_rows_review.empty else 0
+        print(
+            f"  ✓ Quality reports built ({len(self.quality_report)} variable(s); "
+            f"{n_err} Error row(s), {n_warn} Warning row(s) flagged for review)"
+        )
 
     # =========================================================================
     # Public API
@@ -751,24 +762,113 @@ class DataValidator:
         print(f"  Cleaned shape:       {self.cleaned.shape}")
         return self
     
+    def drop_rows(
+        self,
+        rows: Union[Iterable[int], str, Path, pd.DataFrame],
+        filter_col: Optional[str] = None,
+        filter_values: tuple[str, ...] = ("yes", "true", "1", "si", "sí", "drop", "delete"),
+    ) -> "DataValidator":
+        """
+        Remove a user-selected set of rows from `self.cleaned` (e.g., after clinical
+        review of `flagged_rows_review.csv`), storing the removed records in
+        `self.excluded_rows` for traceability and refreshing all quality reports.
+
+        Parameters
+        ----------
+        rows : iterable of int | str | Path | pd.DataFrame
+            - List/set/Series of 0-based `row_index` integers (e.g. `[81, 314, 1880]`), OR
+            - Path to a CSV (such as an edited `flagged_rows_review.csv`) with a `row_index` column, OR
+            - A pandas DataFrame containing a `row_index` column.
+        filter_col : str, optional
+            When `rows` is a CSV path or DataFrame, optionally drop only rows where
+            `df[filter_col]` matches one of `filter_values` (case-insensitive, e.g. `delete == "Yes"`).
+        filter_values : tuple[str, ...]
+            Accepted truthy strings when `filter_col` is provided.
+        """
+        if isinstance(rows, (str, Path)):
+            review_df = pd.read_csv(rows)
+        elif isinstance(rows, pd.DataFrame):
+            review_df = rows.copy()
+        else:
+            review_df = None
+
+        if review_df is not None:
+            if "row_index" not in review_df.columns:
+                raise ValueError(
+                    "Input DataFrame/CSV must contain a 'row_index' column "
+                    "(as exported in flagged_rows_review.csv)."
+                )
+            if filter_col is not None:
+                if filter_col not in review_df.columns:
+                    raise ValueError(f"filter_col '{filter_col}' not found in review table.")
+                allowed = {str(v).strip().lower() for v in filter_values}
+                mask = review_df[filter_col].astype(str).str.strip().str.lower().isin(allowed)
+                review_df = review_df[mask]
+            target_indices = [int(x) for x in review_df["row_index"].dropna().tolist()]
+        else:
+            target_indices = [int(x) for x in rows]
+
+        # Keep only indices currently present in self.cleaned (preserving order, deduplicated)
+        present_set = set(self.cleaned.index.tolist())
+        to_drop: list[int] = []
+        seen: set[int] = set()
+        for idx in target_indices:
+            if idx in present_set and idx not in seen:
+                to_drop.append(idx)
+                seen.add(idx)
+
+        n_before = len(self.cleaned)
+        if not to_drop:
+            print("  ℹ drop_rows(): 0 matching row(s) found — dataset unchanged.")
+            return self
+
+        dropped_df = self.cleaned.loc[to_drop].copy()
+        dropped_df.insert(0, "row_index", dropped_df.index)
+
+        # Attach diagnosis & qc_severity from flagged_rows_review when available
+        if not self.flagged_rows_review.empty and "row_index" in self.flagged_rows_review.columns:
+            diag_lookup = self.flagged_rows_review.set_index("row_index")[
+                ["qc_severity", "error_categories", "diagnosis"]
+            ]
+            dropped_df = dropped_df.join(diag_lookup, on="row_index")
+
+        if self.excluded_rows.empty:
+            self.excluded_rows = dropped_df.reset_index(drop=True)
+        else:
+            self.excluded_rows = pd.concat(
+                [self.excluded_rows, dropped_df.reset_index(drop=True)],
+                ignore_index=True,
+            )
+
+        self.cleaned = self.cleaned.drop(index=to_drop)
+        n_after = len(self.cleaned)
+        print(f"  ✓ drop_rows(): {n_before} → {n_after} row(s) ({len(to_drop)} removed, logged to excluded_rows)")
+
+        # Recompute reports so quality_report, quality_summary, and flagged_rows_review stay in sync
+        self._compute_quality_reports()
+        return self
+
     def save(
         self,
         output_path:          Optional[str] = None,
         audit_path:           Optional[str] = None,
         quality_report_path:  Optional[str] = None,
         quality_summary_path: Optional[str] = None,
+        flagged_rows_path:    Optional[str] = None,
+        excluded_rows_path:   Optional[str] = None,
     ) -> "DataValidator":
-        """Save the cleaned dataset, audit log, quality report, and quality summary as CSV files."""
+        """Save cleaned_db, audit_log, quality_report, quality_summary, flagged_rows_review, and (if any) excluded_rows."""
         output_path = output_path or str(DEFAULT_OUTPUT_DIR / "cleaned_db.csv")
         out_dir = Path(output_path).parent
         audit_path           = audit_path           or str(out_dir / "audit_log.csv")
         quality_report_path  = quality_report_path  or str(out_dir / "quality_report.csv")
         quality_summary_path = quality_summary_path or str(out_dir / "quality_summary.csv")
+        flagged_rows_path    = flagged_rows_path    or str(out_dir / "flagged_rows_review.csv")
+        excluded_rows_path   = excluded_rows_path   or str(out_dir / "excluded_rows.csv")
 
         out_dir.mkdir(parents=True, exist_ok=True)
-        Path(audit_path).parent.mkdir(parents=True, exist_ok=True)
-        Path(quality_report_path).parent.mkdir(parents=True, exist_ok=True)
-        Path(quality_summary_path).parent.mkdir(parents=True, exist_ok=True)
+        for p in (audit_path, quality_report_path, quality_summary_path, flagged_rows_path):
+            Path(p).parent.mkdir(parents=True, exist_ok=True)
 
         # filter just the variables of interest
         self._apply_output_filter()
@@ -783,9 +883,48 @@ class DataValidator:
             self.quality_summary.to_csv(quality_summary_path, index=False, encoding="utf-8")
             print(f"  Quality summary saved → {quality_summary_path}")
 
+        self.flagged_rows_review.to_csv(flagged_rows_path, index=False, encoding="utf-8")
+        print(f"  Flagged review saved  → {flagged_rows_path} ({len(self.flagged_rows_review)} row(s))")
+
+        if not self.excluded_rows.empty:
+            Path(excluded_rows_path).parent.mkdir(parents=True, exist_ok=True)
+            self.excluded_rows.to_csv(excluded_rows_path, index=False, encoding="utf-8")
+            print(f"  Excluded rows saved   → {excluded_rows_path} ({len(self.excluded_rows)} row(s))")
+
         print(f"  Cleaned data saved    → {output_path}")
         print(f"  Cleaned shape:          {self.cleaned.shape}")
         return self
+
+    def report_flagged_rows(self, max_rows: int = 20) -> "DataValidator":
+        """Print a summary of rows flagged with Errors or Warnings for review."""
+        df = self.flagged_rows_review
+        width = 76
+        print(f"\n{'='*width}")
+        print(f"  FLAGGED ROWS FOR REVIEW — {len(df)} total row(s)")
+        print(f"{'='*width}")
+        if df.empty:
+            print("  No rows flagged with Errors or Warnings.")
+        else:
+            counts = df["qc_severity"].value_counts().to_dict()
+            print(f"  Errors: {counts.get('Error', 0)}  |  Warnings: {counts.get('Warning', 0)}")
+            print(f"  {'-'*(width-4)}")
+            for _, row in df.head(max_rows).iterrows():
+                diag = str(row["diagnosis"])
+                if len(diag) > 90:
+                    diag = diag[:87] + "..."
+                print(f"  row {int(row['row_index']):>4} [{row['qc_severity']:<7}] {diag}")
+            if len(df) > max_rows:
+                print(f"  ... ({len(df) - max_rows} more row(s) — inspect flagged_rows_review.csv)")
+        print(f"{'='*width}\n")
+        return self
+
+    def get_flagged_rows(self) -> pd.DataFrame:
+        """Return the per-row flagged_rows_review table as a DataFrame."""
+        return self.flagged_rows_review.copy()
+
+    def get_excluded_rows(self) -> pd.DataFrame:
+        """Return rows removed via drop_rows() as a DataFrame."""
+        return self.excluded_rows.copy()
 
     def report_quality(self) -> "DataValidator":
         """Print global structural/completeness metrics (Pasos 2 & 6) to stdout."""

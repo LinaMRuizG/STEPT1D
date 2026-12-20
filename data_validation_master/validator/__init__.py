@@ -21,7 +21,12 @@ from .validator       import DataValidator
 from .audit           import AuditLog, Reason
 from .cross_checks    import run_cross_column_checks
 from .imputation      import apply_conditional_imputation
-from .quality         import build_capture_rules_map, build_quality_report, build_quality_summary
+from .quality         import (
+    build_capture_rules_map,
+    build_flagged_rows_review,
+    build_quality_report,
+    build_quality_summary,
+)
 from .rules           import (
     ChronologyRule,
     ConditionClause,
@@ -49,6 +54,7 @@ __all__ = [
     "apply_conditional_imputation",
     "run_cross_column_checks",
     "build_capture_rules_map",
+    "build_flagged_rows_review",
     "build_quality_report",
     "build_quality_summary",
     "TRANSFORMATIONS",

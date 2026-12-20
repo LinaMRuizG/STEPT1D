@@ -24,7 +24,12 @@ if str(ROOT) not in sys.path:
 from validator.audit import AuditLog, Reason
 from validator.cross_checks import run_cross_column_checks
 from validator.imputation import apply_conditional_imputation
-from validator.quality import build_quality_report, build_quality_summary
+from validator.quality import (
+    build_flagged_rows_review,
+    build_quality_report,
+    build_quality_summary,
+)
+from validator.validator import DataValidator
 from validator.rules import (
     ConditionalImputationConfig,
     CrossColumnChecksConfig,
@@ -212,6 +217,100 @@ class TestQualityReports(unittest.TestCase):
         self.assertEqual(metrics["complete_rows_applicable"], 2)
         self.assertEqual(metrics["pct_complete_rows_applicable"], 50.0)
         self.assertEqual(metrics["total_audit_events"], 1)
+
+
+class TestFlaggedRowsAndDropRows(unittest.TestCase):
+    def test_flagged_rows_review_classification_and_ordering(self) -> None:
+        df = pd.DataFrame(
+            {
+                "institution": ["Clinica Noel", "Neurum", "Metrosalud", "Clid"],
+                "id_number": ["100", "200", "300", "400"],
+                "first_name": ["Ana", "Luis", "Carlos", "Maria"],
+                "last_name": ["Perez", "Gomez", "Ruiz", "Diaz"],
+                "birthdate_year": ["2000", "2021", "2010", "1900"],
+                "age": [25, 5, 16, 127],
+                "year_diagnosis": ["2010", "2013", "2015", "1990"],
+            }
+        )
+        audit = AuditLog()
+        # Row 0: informational only -> should NOT appear in flagged_rows_review
+        audit.log(col="year_diagnosis", index=0, raw_value="1800", reason=Reason.SENTINEL_TO_NULL)
+        # Row 2: Warning only
+        audit.log(col="year_episode", index=2, raw_value="04/202", reason=Reason.PATTERN_MISMATCH)
+        # Row 1: Hard chronology error
+        audit.log(
+            col="year_diagnosis",
+            index=1,
+            raw_value="year_diagnosis=2013 < birthdate_year=2021 [error]",
+            reason=Reason.CHRONOLOGY_INCONSISTENCY,
+        )
+        # Row 3: Hard range error (age > 100) + soft chronology warning
+        audit.log(col="age", index=3, raw_value=127, reason=Reason.ABOVE_MAX)
+        audit.log(
+            col="year_insulin",
+            index=3,
+            raw_value="year_insulin=1989 < year_diagnosis=1990 [warning]",
+            reason=Reason.CHRONOLOGY_INCONSISTENCY,
+        )
+
+        flagged = build_flagged_rows_review(df, audit)
+        # Errors sorted first (rows 1, 3), then Warnings (row 2); row 0 omitted
+        self.assertEqual(flagged["row_index"].tolist(), [1, 3, 2])
+        self.assertEqual(flagged["qc_severity"].tolist(), ["Error", "Error", "Warning"])
+        self.assertEqual(flagged.loc[1, "n_errors"], 1)
+        self.assertEqual(flagged.loc[1, "n_warnings"], 1)
+        self.assertIn("Impossible chronology", flagged.loc[0, "diagnosis"])
+        self.assertIn("above allowed maximum", flagged.loc[1, "diagnosis"])
+
+    def test_drop_rows_by_list_and_by_filtered_csv(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            raw_csv = tmp / "raw.csv"
+            raw_csv.write_text(
+                "Institución;Nombre(s) del paciente;Apellido(s) del paciente;Número documento de identidad;Año de nacimiento;age;Año de diagnóstico\n"
+                "Clinica Noel;Ana;Perez;101;2000-01-01;26;2010-01-01\n"
+                "Neurum;Luis;Gomez;102;2021-01-01;5;2013-01-01\n"
+                "Metrosalud;Maria;Diaz;103;1900-01-01;127;1995-01-01\n",
+                encoding="utf-8",
+            )
+            v = DataValidator(str(raw_csv), str(SCHEMA_PATH))
+            v.validate()
+
+            flagged = v.get_flagged_rows()
+            # Rows 1 (chronology error) and 2 (age > 100) are flagged as Errors
+            self.assertEqual(flagged["row_index"].tolist(), [1, 2])
+            self.assertEqual(len(v.get_cleaned()), 3)
+
+            # Drop row 1 by integer list
+            v.drop_rows([1])
+            self.assertEqual(len(v.get_cleaned()), 2)
+            self.assertEqual(v.get_excluded_rows()["row_index"].tolist(), [1])
+            self.assertEqual(v.get_flagged_rows()["row_index"].tolist(), [2])
+
+            # Drop row 2 via edited CSV with filter_col="delete"
+            edited = v.get_flagged_rows()
+            edited["delete"] = "Yes"
+            edited_csv = tmp / "edited_review.csv"
+            edited.to_csv(edited_csv, index=False)
+
+            v.drop_rows(edited_csv, filter_col="delete")
+            self.assertEqual(len(v.get_cleaned()), 1)
+            self.assertEqual(v.get_excluded_rows()["row_index"].tolist(), [1, 2])
+            self.assertTrue(v.get_flagged_rows().empty)
+
+            # Verify save() writes all 6 files including excluded_rows.csv
+            v.save(output_path=str(tmp / "out" / "cleaned_db.csv"))
+            for fname in (
+                "cleaned_db.csv",
+                "audit_log.csv",
+                "quality_report.csv",
+                "quality_summary.csv",
+                "flagged_rows_review.csv",
+                "excluded_rows.csv",
+            ):
+                self.assertTrue((tmp / "out" / fname).exists(), f"Missing {fname}")
 
 
 if __name__ == "__main__":
